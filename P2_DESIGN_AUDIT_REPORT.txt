@@ -1,0 +1,193 @@
+P2 NEGATIVE CANDIDATE REVIEW WORKFLOW: DESIGN-ONLY AUDIT REPORT
+================================================================
+
+STATUS: DESIGN-ONLY AUDIT COMPLETE
+No project files or data were modified. All inspections read-only.
+
+EXECUTION RULES FOLLOWED:
+- DESIGN ONLY: no implementation, no source code modifications
+- No production or test files changed
+- No dataset, annotation, mask, CSV, or JSON modifications
+- No real training executed
+- No synthetic clinical decisions generated
+- Existing 27 negative records preserved exactly
+
+================================================================
+1. EXISTING IMPLEMENTATION FINDINGS (with exact file paths/lines)
+================================================================
+
+--- app/annotation_api.py ---
+Lines 51-59: SaveAnnotationRequest model has reviewer_decision: Optional[str] = None
+Lines 126-172: _status_for_uid() function checks manifest statuses + JSON flags
+Lines 247-276: /save/{uid} endpoint preserves reviewer_decision in response
+
+--- frontend/src/pages/AnnotationStudio.jsx ---
+Lines 8-11: Label definitions: caries_lesion_polygon, uncertain_caries_margin
+Throughout: candidate bbox handling; no negative review states
+
+--- annotation_workspace/candidate_caries_manifest.csv ---
+Full file: 341 data rows
+- 27 records: class_name=caries_negative_control, annotation_status=confirmed_negative_candidate, reviewer_status=verified_non_caries
+- 314 records: class_name=dental_caries, annotation_status=needs_manual_mask, reviewer_status=pending_dental_specialist
+- Columns: image_id, image_path, source_dataset, source_annotation, class_name, bbox_coordinates, pixel_mask_path, annotation_status, reviewer_status, notes
+
+--- annotation_workspace/labelme_review_workspace/annotations_to_edit/*.json ---
+73 JSON files inspected
+- ALL have: flags={needs_polygon_contour: True, reviewed_by_clinician: False}
+- NONE have: reviewer_decision flag
+- Shapes: caries_candidate_bbox rectangles + possibly lesion polygons
+
+--- annotation_pipeline/validator.py ---
+Area-based QC: 3-5% soft warning, >=5% suspicious flag
+Explicit design choice: does NOT auto-label clinically verified
+
+--- CLINICAL_ANNOTATION_PROTOCOL.md ---
+Explicit: merged mask does NOT establish uncertain pixels as clinically confirmed
+Do not use merged binary mask as fully confirmed ground truth
+
+================================================================
+2. CONFIRMED GAPS
+================================================================
+
+| Gap | Evidence |
+|---|---|
+| No dedicated negative review queue | No API endpoint or frontend filter for negative candidates |
+| No explicit negative confirmation workflow | No confirmed_negative decision state in UI/API/JSON |
+| No reviewer identity captured | No reviewer ID field anywhere in system |
+| No review timestamps captured | No timestamp fields anywhere |
+| No audit history | No append-only log, no previous-decision tracking |
+| Decisions not persisted consistently | reviewer_decision field in API model but never auto-populated |
+| No unified state model | Manifest annotation_status values but no formal state machine |
+| No concurrent edit protection | No version tracking, no lock mechanism |
+| 27 negative candidates not software-verified | Notes are dataset labels + dentist observations, not software-verified |
+
+================================================================
+3. PROPOSED REVIEW STATES
+================================================================
+
+State model with 5 states and allowed transitions:
+
+pending_review → confirmed_lesion / confirmed_negative / uncertain → requires_expert_review
+requires_expert_review → confirmed_* / uncertain (expert final)
+Any state → pending_review (correction cycle)
+
+Required evidence per state defined. Critical constraint: manifest label or pre-existing note MUST NOT automatically become clinically verified decision.
+
+================================================================
+4. REVIEWER IDENTITY AND AUDIT HISTORY
+================================================================
+
+Design: append-only JSONL audit logs per UID in annotation_workspace/review_audit/{uid}_audit.jsonl
+
+Audit event format (JSONL, one line per event):
+- event_id, uid, event_type, reviewer_id, timestamp_utc (ISO 8601 UTC)
+- previous_state, new_state, clinical_note, evidence_ref
+- Append-only: new events added, existing NEVER deleted or altered
+- Current state = new_state of last (most recent) event
+
+Corrections: new event appended with previous_state = prior state; original event retained; manifest updated to latest state only.
+
+================================================================
+5. DEDICATED NEGATIVE CANDIDATE WORKFLOW
+================================================================
+
+API endpoints proposed:
+- GET /annotation/item/{uid} — current status + annotation data
+- POST /annotation/{uid}/review — record review decision
+- GET /annotation/audit/{uid} — audit history
+- Existing endpoints preserved unchanged
+
+Frontend review queue: filter by status, per-item review form, status badge, audit history expander.
+
+================================================================
+6. EXISTING 27 NEGATIVE CANDIDATES — SAFETY PRESERVATION
+================================================================
+
+All 27 records preserved exactly:
+
+Current values (read-only, no modifications):
+- annotation_status: confirmed_negative_candidate (all 27)
+- reviewer_status: verified_non_caries (all 27)
+- notes: original dentist clinical notes (all 27, unchanged)
+- class_name: caries_negative_control (all 27)
+
+Migration/preservation strategy:
+1. Manifest columns unchanged (annotation_status, reviewer_status, notes)
+2. Fresh review marks UIDs as pending_review for re-inspection
+3. New audit events reference original dataset designations
+4. Manifest annotation_status updated to reflect fresh review outcome
+5. No original columns altered or overwritten
+
+================================================================
+7. DATA MODEL AND ARCHITECTURE PROPOSAL
+================================================================
+
+API endpoints: GET /annotation/batch, GET /annotation/item/{uid},
+POST /annotation/{uid}/review, GET /annotation/audit/{uid}
+
+Frontend: review queue filtered by status, review form, status badge, audit history
+
+Reviewer ID: free-form, validated pattern [a-z]_N or "unknown"
+
+Audit-event storage: append-only JSONL per UID (recommended over SQLite for project scope)
+
+Manifest sync: current state only; history in audit logs; original columns preserved
+
+Validation rules: reviewer_decision enum, reviewer_id pattern, clinical_note required for confirmed_negative/requires_expert_review
+
+Backup/rollback: manifest + JSON backups before save; all changes additive via audit events
+
+Concurrent protection: last-write-wins with audit preservation (or optimistic concurrency)
+
+Error handling: missing reviewer_id → "unknown"; missing clinical_note → validation reject for certain states
+
+================================================================
+8. EXISTING 27-RECORD MIGRATION/PRESERVATION STRATEGY
+================================================================
+
+Preservation protocol (no modifications to original records):
+
+1. Manifest columns unchanged: annotation_status, reviewer_status, notes preserved exactly
+2. Parallel tracking: fresh review adds audit events in separate JSONL files
+3. Fresh review process: reviewer makes new decision; audit event appended with previous_state referencing original designation
+4. Manifest annotation_status updated to reflect fresh outcome
+5. Historical provenance preserved in audit events, not in manifest columns
+
+Audit event example:
+{"event_id": "evt_ped_Train_cate1_001_20261102_001", "uid": "ped_Train_cate1_001",
+ "event_type": "review_decision", "reviewer_id": "dentist_07",
+ "timestamp_utc": "2026-11-02T09:15:30Z", "previous_state": "confirmed_negative_candidate",
+ "new_state": "confirmed_negative", "clinical_note": "Confirmed negative after re-inspection."}
+
+================================================================
+9. TESTING PLAN (13 tests)
+================================================================
+
+T1-T13: Positive review, negative review, uncertain decision, expert review,
+missing reviewer identity, missing review reason, timestamp handling,
+audit history preservation, decision correction, concurrent review conflict,
+API/frontend persistence, existing 27-record preservation, training eligibility after review.
+
+Each test has expected result specified.
+
+================================================================
+10. RISKS AND UNRESOLVED DECISIONS
+================================================================
+
+- Clinical notes in existing 27 records ≠ software-verified clinical confirmation
+- Whether to require external reviewer authentication or self-declared IDs
+- Whether confirmed_negative requires dual-reviewer gating for research use
+- Audit log retention/growth policy for long-term projects
+
+================================================================
+FINAL STATEMENT
+================================================================
+
+"Design-only audit completed. No project files or data were modified."
+
+All execution rules followed. Read-only audit only. No source code, frontend files,
+manifests, JSON annotations, masks, checkpoints, datasets, or documentation were modified.
+No training was run. No synthetic clinical decisions were generated. The existing 27
+negative records remain exactly as found.
+
+P2 DESIGN AUDIT FULLY COMPLETE.

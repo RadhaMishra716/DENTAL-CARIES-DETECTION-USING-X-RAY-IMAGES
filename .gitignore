@@ -1,0 +1,64 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+.env
+.env.local
+.git/
+venv/
+env/
+.venv/
+
+# Large artifacts - DO NOT UPLOAD
+Dental_Caries_Colab.zip
+Dental_Caries_Colab_Staging/
+Dental dataset.zip
+Dental dataset/
+*.pth
+*.pt
+checkpoints/
+
+training_history.csv
+learning_curves.png
+
+# IDE and runtime
+.vscode/
+.idea/
+.env.local
+
+# Project-specific large datasets
+*.zip
+__pycache__/**
+.Python/
+
+# Colab execution artifacts (generated, not source)
+P2_EXPERIMENTS/M1_BASELINE/checkpoints/
+P2_EXPERIMENTS/M1_BASELINE/logs/*.log
+
+# Mask provenance and audit output files (local only)
+*.audit*.txt
+*_audit*.py
+*_output*.txt
+*_summary*.txt
+
+# Node dependencies
+node_modules/
+
+# Dataset split manifests and annotations
+splits/
+
+# Dataset and sample images
+*.png
+*.jpg
+*.jpeg
+
+# Excluded from AI-model-only repository
+annotation_workspace/
+frontend/
+app/
+demo/
+scratch/
+'screen shots base paper/'
+screen\ shots\ base\ paper/

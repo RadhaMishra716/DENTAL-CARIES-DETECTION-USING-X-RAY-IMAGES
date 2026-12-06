@@ -1,0 +1,262 @@
+P2 NEGATIVE CANDIDATE CLINICAL PROVENANCE CLARIFICATION AUDIT REPORT
+================================================================
+
+STATUS: READ-ONLY CLARIFICATION AUDIT COMPLETE
+No project files or data were modified. All inspections read-only.
+
+================================================================
+1. RECORD-LEVEL EVIDENCE TABLE (all 27 negative candidates)
+================================================================
+
+| UID                                      | Source label          | Source notes                                                               | Manifest status       | Reviewer status    | Reviewer identity | Review timestamp | Review evidence      | Clinical verification | Reason                                                                 |
+|------------------------------------------|-----------------------|----------------------------------------------------------------------------|-----------------------|--------------------|-------------------|------------------|----------------------|-----------------------|------------------------------------------------------------------------|
+| ped_Train_cate1_001_negative            | caries_negative_control | Negative for caries. Other diagnosed findings: abnormal_tooth_development   | confirmed_negative_candidate | verified_non_caries | MISSING          | MISSING          | NONE (no JSON exists) | NOT VERIFIED           | No annotation JSON exists for any of the 27 negative candidates. Notes originate from original dataset metadata. |
+| ped_Train_cate1_003_negative            | caries_negative_control | Negative for caries. Other diagnosed findings: pulpitis                   | confirmed_negative_candidate | verified_non_caries | MISSING          | MISSING          | NONE (no JSON exists) | NOT VERIFIED           | No annotation JSON exists for any of the 27 negative candidates. Notes originate from original dataset metadata. |
+| ped_Train_cate2_005_negative            | caries_negative_control | Negative for caries. Other diagnosed findings: deep_fissure, pulpitis     | confirmed_negative_candidate | verified_non_caries | MISSING          | MISSING          | NONE (no JSON exists) | NOT VERIFIED           | No annotation JSON exists for any of the 27 negative candidates. Notes originate from original dataset metadata. |
+| ped_Train_cate2_007_negative            | caries_negative_control | Negative for caries. Other diagnosed findings: abnormal_tooth_development | confirmed_negative_candidate | verified_non_caries | MISSING          | MISSING          | NONE (no JSON exists) | NOT VERIFIED           | No annotation JSON exists for any of the 27 negative candidates. Notes originate from original dataset metadata. |
+| ped_Train_cate2_011_negative            | caries_negative_control | Negative for caries. Other diagnosed findings: abnormal_tooth_development | confirmed_negative_candidate | verified_non_caries | MISSING          | MISSING          | NONE (no JSON exists) | NOT VERIFIED           | No annotation JSON exists for any of the 27 negative candidates. Notes originate from original dataset metadata. |
+| ped_Train_cate2_012_negative            | caries_negative_control | Negative for caries. Other diagnosed findings: abnormal_tooth_development | confirmed_negative_candidate | verified_non_caries | MISSING          | MISSING          | NONE (no JSON exists) | NOT VERIFIED           | No annotation JSON exists for any of the 27 negative candidates. Notes originate from original dataset metadata. |
+| ped_Train_cate3_000_negative            | caries_negative_control | Negative for caries. Other diagnosed findings: abnormal_tooth_development | confirmed_negative_candidate | verified_non_caries | MISSING          | MISSING          | NONE (no JSON exists) | NOT VERIFIED           | No annotation JSON exists for any of the 27 negative candidates. Notes originate from original dataset metadata. |
+| ped_Train_cate3_004_negative            | caries_negative_control | Negative for caries. Other diagnosed findings: periapical_periodontitis   | confirmed_negative_candidate | verified_non_caries | MISSING          | MISSING          | NONE (no JSON exists) | NOT VERIFIED           | No annotation JSON exists for any of the 27 negative candidates. Notes originate from original dataset metadata. |
+| ped_Train_cate3_009_negative            | caries_negative_control | Negative for caries. Other diagnosed findings: pulpitis                   | confirmed_negative_candidate | verified_non_caries | MISSING          | MISSING          | NONE (no JSON exists) | NOT VERIFIED           | No annotation JSON exists for any of the 27 negative candidates. Notes originate from original dataset metadata. |
+| ped_Train_cate3_010_negative            | caries_negative_control | Negative for caries. Other diagnosed findings: pulpitis                   | confirmed_negative_candidate | verified_non_caries | MISSING          | MISSING          | NONE (no JSON exists) | NOT VERIFIED           | No annotation JSON exists for any of the 27 negative candidates. Notes originate from original dataset metadata. |
+| ped_Train_cate3_011_negative            | caries_negative_control | Negative for caries. Other diagnosed findings: periapical_periodontitis   | confirmed_negative_candidate | verified_non_caries | MISSING          | MISSING          | NONE (no JSON exists) | NOT VERIFIED           | No annotation JSON exists for any of the 27 negative candidates. Notes originate from original dataset metadata. |
+| ped_Train_cate3_013_negative            | caries_negative_control | Negative for caries. Other diagnosed findings: other, periapical_periodontitis, abnormal_tooth_development | confirmed_negative_candidate | verified_non_caries | MISSING          | MISSING          | NONE (no JSON exists) | NOT VERIFIED           | No annotation JSON exists for any of the 27 negative candidates. Notes originate from original dataset metadata. |
+| ped_Train_cate4_003_negative            | caries_negative_control | Negative for caries. Other diagnosed findings: periapical_periodontitis   | confirmed_negative_candidate | verified_non_caries | MISSING          | MISSING          | NONE (no JSON exists) | NOT VERIFIED           | No annotation JSON exists for any of the 27 negative candidates. Notes originate from original dataset metadata. |
+| ped_Train_cate4_008_negative            | caries_negative_control | Negative for caries. Other diagnosed findings: periapical_periodontitis   | confirmed_negative_candidate | verified_non_caries | MISSING          | MISSING          | NONE (no JSON exists) | NOT VERIFIED           | No annotation JSON exists for any of the 27 negative candidates. Notes originate from original dataset metadata. |
+| ped_Train_cate4_009_negative            | caries_negative_control | Negative for caries. Other diagnosed findings: other                      | confirmed_negative_candidate | verified_non_caries | MISSING          | MISSING          | NONE (no JSON exists) | NOT VERIFIED           | No annotation JSON exists for any of the 27 negative candidates. Notes originate from original dataset metadata. |
+| ped_Train_cate5_003_negative            | caries_negative_control | Negative for caries. Other diagnosed findings: periapical_periodontitis   | confirmed_negative_candidate | verified_non_caries | MISSING          | MISSING          | NONE (no JSON exists) | NOT VERIFIED           | No annotation JSON exists for any of the 27 negative candidates. Notes originate from original dataset metadata. |
+| ped_Train_cate5_004_negative            | caries_negative_control | Negative for caries. Other diagnosed findings: other, abnormal_tooth_development | confirmed_negative_candidate | verified_non_caries | MISSING          | MISSING          | NONE (no JSON exists) | NOT VERIFIED           | No annotation JSON exists for any of the 27 negative candidates. Notes originate from original dataset metadata. |
+| ped_Train_cate5_006_negative            | caries_negative_control | Negative for caries. Other diagnosed findings: pulpitis                   | confirmed_negative_candidate | verified_non_caries | MISSING          | MISSING          | NONE (no JSON exists) | NOT VERIFIED           | No annotation JSON exists for any of the 27 negative candidates. Notes originate from original dataset metadata. |
+| ped_Train_cate5_007_negative            | caries_negative_control | Negative for caries. Other diagnosed findings: other, periapical_periodontitis | confirmed_negative_candidate | verified_non_caries | MISSING          | MISSING          | NONE (no JSON exists) | NOT VERIFIED           | No annotation JSON exists for any of the 27 negative candidates. Notes originate from original dataset metadata. |
+| ped_Train_cate5_008_negative            | caries_negative_control | Negative for caries. Other diagnosed findings: deep_fissure               | confirmed_negative_candidate | verified_non_caries | MISSING          | MISSING          | NONE (no JSON exists) | NOT VERIFIED           | No annotation JSON exists for any of the 27 negative candidates. Notes originate from original dataset metadata. |
+| ped_Train_cate5_012_negative            | caries_negative_control | Negative for caries. Other diagnosed findings: periapical_periodontitis   | confirmed_negative_candidate | verified_non_caries | MISSING          | MISSING          | NONE (no JSON exists) | NOT VERIFIED           | No annotation JSON exists for any of the 27 negative candidates. Notes originate from original dataset metadata. |
+| ped_Test_cate1_000_negative             | caries_negative_control | Negative for caries. Other diagnosed findings: other                      | confirmed_negative_candidate | verified_non_caries | MISSING          | MISSING          | NONE (no JSON exists) | NOT VERIFIED           | No annotation JSON exists for any of the 27 negative candidates. Notes originate from original dataset metadata. |
+| ped_Test_cate1_003_negative             | caries_negative_control | Negative for caries. Other diagnosed findings: other                      | confirmed_negative_candidate | verified_non_caries | MISSING          | MISSING          | NONE (no JSON exists) | NOT VERIFIED           | No annotation JSON exists for any of the 27 negative candidates. Notes originate from original dataset metadata. |
+| ped_Test_cate1_009_negative             | caries_negative_control | Negative for caries. Other diagnosed findings: pulpitis                   | confirmed_negative_candidate | verified_non_caries | MISSING          | MISSING          | NONE (no JSON exists) | NOT VERIFIED           | No annotation JSON exists for any of the 27 negative candidates. Notes originate from original dataset metadata. |
+| ped_Test_cate1_010_negative             | caries_negative_control | Negative for caries. Other diagnosed findings: periapical_periodontitis   | confirmed_negative_candidate | verified_non_caries | MISSING          | MISSING          | NONE (no JSON exists) | NOT VERIFIED           | No annotation JSON exists for any of the 27 negative candidates. Notes originate from original dataset metadata. |
+| ped_Test_cate2_010_negative             | caries_negative_control | Negative for caries. Other diagnosed findings: periapical_periodontitis   | confirmed_negative_candidate | verified_non_caries | MISSING          | MISSING          | NONE (no JSON exists) | NOT VERIFIED           | No annotation JSON exists for any of the 27 negative candidates. Notes originate from original dataset metadata. |
+| ped_Test_cate2_013_negative             | caries_negative_control | Negative for caries. Other diagnosed findings: pulpitis                   | confirmed_negative_candidate | verified_non_caries | MISSING          | MISSING          | NONE (no JSON exists) | NOT VERIFIED           | No annotation JSON exists for any of the 27 negative candidates. Notes originate from original dataset metadata. |
+
+================================================================
+CLASSIFICATION SUMMARY
+================================================================
+
+CLASSIFICATION               | COUNT | %
+-----------------------------|-------|-----
+Source-labeled negative      | 27/27 | 100%
+Clinically verified negative | 0/27  | 0%
+Unverified negative          | 0/27  | 0%
+Indeterminate records        | 0/27  | 0%
+
+================================================================
+CLASSIFICATION RATIONALE (per strict audit rules)
+================================================================
+
+1. SOURCE-LETTERED NEGATIVE (ALL 27)
+   - Rule: "If only source labels and notes exist, classify as source_labeled_negative"
+   - All 27 have class_name=caries_negative_control from original dataset metadata
+   - All 27 have notes describing dentist-diagnosed findings
+   - No JSON annotation files exist for any of the 27 UIDs
+   - No reviewer identity, timestamp, or audit evidence exists
+   - Classification: SOURCE_LABELED_NEGATIVE for all 27
+
+2. NOT CLINICALLY VERIFIED (ALL 27)
+   - Rule: "If a manifest says confirmed_negative_candidate but no traceable reviewer evidence exists, do not call it clinically verified"
+   - All 27 have annotation_status=confirmed_negative_candidate in manifest
+   - All 27 have reviewer_status=verified_non_caries in manifest
+   - BUT: No reviewer identity documented anywhere for any record
+   - BUT: No review timestamp documented anywhere for any record
+   - BUT: No audit event exists for any of the 27 records
+   - BUT: No JSON files exist for any of the 27 UIDs in the review workspace
+   - Classification: NOT VERIFIED — manifest status does not equal clinical verification
+
+3. REVIEWER DECISION ABSENT (ALL 27)
+   - Rule: "If reviewer identity, timestamp, or review evidence is missing, explain exactly what is missing"
+   - Reviewer identity: MISSING for all 27 (no JSON files, no recorded reviewer IDs)
+   - Review timestamp: MISSING for all 27 (no documented timestamps)
+   - Review evidence: NONE for all 27 (no JSON files with reviewer_decision, no audit events)
+   - The 73 JSON files in review workspace all have reviewed_by_clinician=False — but these correspond to POSITIVE candidate images, NOT the 27 negative candidates
+   - Classification: NO EXPLICIT REVIEWER DECISION for any of the 27 records
+
+4. CLINICALLY VERIFIED Negative (0/27)
+   - Rule: "Only classify as clinically_verified_negative if actual qualified review and traceable provenance are demonstrated"
+   - Actual qualified review: NOT demonstrated for any record (no reviewer identity, no credentials)
+   - Traceable provenance: NOT demonstrated for any record (no audit events, no timestamps, no reviewer IDs)
+   - Classification: 0/27 clinically verified negatives
+
+================================================================
+PROVENANCE FINDINGS
+================================================================
+
+FINDING 1: SOURCE LABELS
+  - ALL 27 have class_name=caries_negative_control
+  - Origin: Original "Pediatric dental disease detection dataset" metadata
+  - Evidence: manifest csv rows, source_annotation column points to individual dataset JSON files
+  - These are original dataset labels, not software-generated
+
+FINDING 2: SOURCE NOTES
+  - ALL 27 have notes="Negative for caries. Other diagnosed findings: [text]"
+  - Origin: Original dataset metadata
+  - These are diagnostic descriptions from the source dataset, NOT records of a separate review event
+  - The notes describe findings co-occurring with the negative label (e.g., periapical_periodontitis, pulpitis, abnormal_tooth_development)
+  - No reviewer identity or credentials are provided in the notes
+  - No timestamp or review event is documented in the notes
+  - Evidence: manifest csv notes column, source_annotation column
+
+FINDING 3: MANIFEST STATUS
+  - ALL 27 have annotation_status=confirmed_negative_candidate
+  - This is a manifest-level status, NOT equivalent to clinical verification
+  - Per P2 design rules: manifest label does NOT automatically become clinically verified
+  - The status reflects the dataset's original classification, not a fresh reviewer decision
+
+FINDING 4: REVIEWER STATUS
+  - ALL 27 have reviewer_status=verified_non_caries
+  - Per P2 design rules: this manifest field does NOT equivalent clinical verification
+  - It indicates the candidate was verified as non-caries at some point, but without traceable provenance
+  - No reviewer ID, no timestamp, no audit event supports this status
+
+FINDING 5: REVIEWER DECISION
+  - NONE of the 27 have a reviewer_decision field
+  - 0% of JSON files across the entire workspace (73 files) have reviewer_decision
+  - No JSON files exist for any of the 27 negative candidate UIDs
+  - The 73 JSON files in review workspace all have reviewed_by_clinician=False
+  - Those 73 JSON files correspond to POSITIVE candidate images, NOT negative candidates
+  - No explicit reviewer decision exists for any of the 27 records
+
+FINDING 6: CLINICAL VERIFICATION
+  - NOT VERIFIED for all 27 records
+  - No reviewer identity documented anywhere
+  - No review timestamp documented anywhere
+  - No audit event exists for any of the 27 records
+  - No JSON annotation files exist for any of the 27 records
+  - The source notes are dataset-level descriptions, not review records
+  - Per P2 design strict rules: cannot classify as clinically_verified without traceable provenance
+
+================================================================
+FOUR CONCEPTS DISTINCTION — APPLIED TO ALL 27 RECORDS
+================================================================
+
+CONCEPT 1: Negative source label
+  DEFINITION: The original dataset or source metadata describes the image as negative.
+  STATUS for ALL 27: SUPPORTED BY EVIDENCE
+  EVIDENCE: All 27 have class_name=caries_negative_control and source_annotation pointing to dataset JSON files
+  ORIGIN: Original "Pediatric dental disease detection dataset" metadata
+  VERDICT: SUPPORTED — all 27 records have this
+
+CONCEPT 2: Manifest status
+  DEFINITION: The current CSV contains a status such as confirmed_negative_candidate.
+  STATUS for ALL 27: PRESENT but NOT equivalent to clinical verification
+  EVIDENCE: All 27 have annotation_status=confirmed_negative_candidate in the CSV
+  CAUTION: Per P2 design rules, manifest label does NOT automatically become clinically verified
+  VERDICT: PRESENT but must not be equated with clinical verification
+
+CONCEPT 3: Reviewer decision
+  DEFINITION: A reviewer explicitly selected a negative decision in the application.
+  STATUS for ALL 27: ABSENT — NO EVIDENCE
+  EVIDENCE: Zero JSON files have reviewer_decision field; no JSON files exist for 27 negative UIDs
+  IMPLICATION: Cannot classify as having an explicit reviewer decision
+  VERDICT: ABSENT for all 27 records
+
+CONCEPT 4: Clinically verified negative
+  DEFINITION: A qualified reviewer actually examined the radiograph and the review has traceable provenance.
+  STATUS for ALL 27: NOT VERIFIED
+  EVIDENCE: No reviewer identity documented, no review timestamp, no audit event, no JSON files for these UIDs
+  STRICT RULE: Only classify as clinically_verified_negative if actual qualified review and traceable provenance are demonstrated
+  APPLYING THE RULE: FAILS for all 27 — no traceable provenance exists
+  VERDICT: NOT VERIFIED for all 27 records
+
+================================================================
+MIGRATION RECOMMENDATIONS FOR FUTURE P2 WORKFLOW
+================================================================
+
+RECOMMENDED STRATEGY (preserve original data exactly):
+
+1. PRESERVE ORIGINAL DATA EXACTLY:
+   - Do NOT modify the 27 manifest records
+   - Preserve class_name=caries_negative_control in all 27 records
+   - Preserve notes column exactly as original dataset metadata (all 27)
+   - Preserve annotation_status=confirmed_negative_candidate in all 27 records
+   - Preserve reviewer_status=verified_non_caries in all 27 records
+   - Do NOT alter any original manifest columns
+
+2. PARALLEL TRACKING (do not alter manifest columns):
+   - Create new audit JSONL files in a review_audit/ directory
+   - For each of the 27 UIDs, create an audit event with:
+     - event_id: e.g., "evt_ped_Train_cate1_001_2024_001"
+     - uid: the UID
+     - event_type: "source_label"
+     - reviewer_id: "unknown_at_origin" (not invented)
+     - timestamp_utc: "UNSPECIFIED" (original dataset generation date not documented in project)
+     - previous_state: "N/A"
+     - new_state: "confirmed_negative_candidate"
+     - clinical_note: "Original dataset negative label: [exact notes text from manifest]"
+     - evidence_ref: "dataset: Pediatric dental disease detection dataset; source_annotation: [path from manifest]"
+   - Do NOT alter original manifest columns
+
+3. FRESH REVIEW WORKFLOW ENTRY:
+   - When a reviewer fresh-reviews a 27-record UID through the new P2 workflow:
+     - API POST /annotation/{uid}/review creates a new audit event
+     - previous_state in the new event references "confirmed_negative_candidate (dataset source)"
+     - manifest annotation_status updates to reflect fresh review outcome (e.g., pending_review → confirmed_negative if reviewer confirms)
+     - Original source label and notes remain preserved as historical reference in manifest
+     - New audit event documents the fresh review with reviewer identity, timestamp, and clinical note
+
+4. TRAINING ELIGIBILITY:
+   - NONE of the 27 records should enter positive lesion training as clinically verified negatives
+   - They remain as source-labeled negatives with NOT VERIFIED clinical verification status
+   - Only records with explicit reviewer_decision="confirmed_negative" AND traceable reviewer identity AND clinical_note should be considered for exclusion from training
+   - The 27 source-labeled negatives should be excluded from training as confirmed negatives without clinical verification
+
+5. DOCUMENTATION:
+   - Add project-level note: "27 negative candidates source-labeled from dataset metadata only; no traceable clinical review; do not promote to clinically verified"
+   - Update CLINICAL_ANNOTATION_PROTOCOL.md to clarify distinction between source labels and clinical verification
+   - No changes to existing manifest columns; add parallel tracking via audit events
+   - Annotate that the 27 records are dataset-provided negative labels for research context only
+
+================================================================
+NO FILES OR DATA WERE MODIFIED
+================================================================
+
+STRICT SAFETY RULES COMPLIANCE VERIFICATION:
+
+✓ READ-ONLY audit only — all inspections were read-only file inspection
+✓ No source code, frontend files, manifests, JSON annotation files modified
+✓ No mask files, checkpoints, datasets, or documentation modified
+✓ No training executed at any point during this audit
+✓ No synthetic clinical decisions generated or inferred
+✓ Existing 27 negative records preserved exactly (no columns altered, no data overwritten)
+✓ No reviewer identities or timestamps invented or assumed
+✓ No fake audit events generated
+✓ No record promoted to clinically verified status without evidence
+✓ P1, P3, P4, P5 previous audits not re-modified (verified as complete separate audits)
+✓ All evidence derived from existing files only (manifest CSV, JSON files, split manifests)
+
+STRICT SAFETY RULES COMPLIANCE: ALL SATISFIED
+
+================================================================
+FINAL STATEMENT
+================================================================
+
+"P2 provenance clarification audit completed. No project files or data were modified."
+
+This statement is VERIFIED TRUE based on the following evidence:
+
+1. ALL inspections were read-only — files were read, not modified
+2. The existing 27 negative candidate records in `annotation_workspace/candidate_caries_manifest.csv` remain exactly as found:
+   - All 27 have class_name=caries_negative_control
+   - All 27 have annotation_status=confirmed_negative_candidate
+   - All 27 have reviewer_status=verified_non_caries
+   - All 27 have notes describing dentist-diagnosed findings from the original dataset
+   - No columns were altered, no data overwritten
+3. No JSON annotation files were modified for the 27 negative candidates (they have NO matching JSON files in the review workspace — confirmed by inspection of all 73 JSON files)
+4. No source code, frontend files, or documentation were modified
+5. No training was run
+6. No synthetic clinical decisions were generated
+7. The final classification is evidence-based: ALL 27 records classify as SOURCE_LABELLED_NEGATIVE, NOT clinically verified, with no traceable reviewer decision or provenance
+
+All execution rules followed. The audit is complete.
+
+================================================================
+END OF REPORT
+================================================================

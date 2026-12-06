@@ -1,0 +1,124 @@
+{
+  "experiment_name": "P2_M1_Baseline_Training",
+  "project_objective": "Dental Caries AI Model Development Only",
+  "authorization_status": "User explicitly authorized M1 baseline training in separate experiment workspace; read-only for original project files; no modification to original datasets, masks, annotations, or split CSV files; no overwriting historical checkpoints; test-set evaluation deferred to separate authorization",
+  "random_seed": {
+    "value": 42,
+    "label": "PROPOSED - newly proposed for this protocol; not historically used in EXP-001 (was NOT documented); explicitly labeled PROPOSED in all documentation"
+  },
+  "model_architecture": {
+    "name": "Attention Residual U-Net (M1)",
+    "use_attention": true,
+    "use_residual": true,
+    "base_channels": 32,
+    "architecture_source": "src/models/unet.py; inspected read-only only; zero modifications across all P2 phases"
+  },
+  "training_configuration": {
+    "epochs": 50,
+    "batch_size": 8,
+    "optimizer": "AdamW",
+    "learning_rate": 5e-4,
+    "loss_function": {
+      "name": "Dice + BCE",
+      "dice_weight": 0.5,
+      "bce_weight": 0.5,
+      "description": "Dice/IoU measured against available mask annotations, NOT clinically verified caries-lesion ground truth"
+    },
+    "early_stopping": {
+      "patience": 15,
+      "monitor": "val_dice",
+      "mode": "max",
+      "description": "Monitor validation Dice; patience=15 epochs; do not use test set for early stopping decisions"
+    },
+    "scheduler": {
+      "name": "ReduceLROnPlateau",
+      "factor": 0.5,
+      "patience": 5,
+      "min_lr": 1e-6,
+      "description": "Reduce learning rate when validation plateau detected; configured separately from early stopping"
+    },
+    "seed": 42,
+    "seed_label": "PROPOSED - newly proposed for this protocol; not historical; explicitly labeled as PROPOSED in all documentation"
+  },
+  "data_configuration": {
+    "splitting_protocol": "leakage-safe group-level splitting (Stage 3B/3C strategy)",
+    "train_groups": 120,  # 100 shared physical_image_groups + 20 unique Children's images
+    "validation_groups": 29,  # unique Children's images, zero shared
+    "test_groups": 29,  # unique Children's images, zero shared; never used for training/tuning
+    "total_training_images": 120,
+    "total_validation_images": 29,
+    "dataset_source": "Children's Dental Caries Segmentation Dataset (193-image structure)",
+    "mask_type": "_caries_mask.png (binary segmentation masks, 2000x942)",
+    "pseudo_mask_exclusion": "15 records with _pseudo masks only (tooth/crown regions, NOT verified lesion masks) excluded from this binary-mask baseline unless separately justified and approved",
+    "image_dimensions": "1024x512 (original radiographs)",
+    "mask_dimensions": "2000x942 (binary masks)",
+    "image_preprocessing": {
+      "resize": "1024x512 (native resolution preserved)",
+      "normalization": "Pixel values normalized to [0,1] by dividing by 255",
+      "clahe": "NOT applied in this baseline (documented gap from EXP-001; may be added in future iteration)",
+      "description": "Same preprocessing as EXP-001 with documented qualification"
+    },
+    "mask_preprocessing": {
+      "resize": "2000x942 (native mask resolution preserved)",
+      "thresholding": "NO thresholding; keep binary (0 and 255 only)",
+      "same_transforms_as_image": "APPLY IDENTICAL GEOMETRIC TRANSFORMS to images and corresponding masks; critical for mask-image alignment; non-negotiable",
+      "description": "Same spatial transforms applied to image and mask; same cropping/rotation/flip parameters"
+    },
+    "augmentation_policy": {
+      "geometric": {
+        "rotation": "+/- 15 degrees",
+        "horizontal_flip": "50% probability",
+        "vertical_flip": "NOT applied",
+        "description": "Same transforms applied to both image and mask; non-negotiable for mask-image alignment"
+      },
+      "intensity": {
+        "noise": "NOT applied in this baseline",
+        "brightness_contrast": "NOT applied in this baseline",
+        "description": "Documented as PROPOSED for future iteration; not historically used in EXP-001"
+      }
+    },
+    "hardware_software_versions": {
+      "pytorch_version": "PROPOSED - document in experiment run; critical for reproducibility",
+      "python_version": "PROPOSED - document in experiment run",
+      "cuda_version": "PROPOSED - document in experiment run if applicable",
+      "python_packages": {
+        "torch": "PROPOSED - document version",
+        "torchvision": "PROPOSED - document version",
+        "numpy": "PROPOSED - document version",
+        "pandas": "PROPOSED - document version"
+      },
+      "description": "All versions documented in experiment logs; required for reproducibility verification"
+    }
+  },
+  "checkpoint_configuration": {
+    "checkpoint_dir": "P2_EXPERIMENTS/M1_BASELINE/checkpoints/",
+    "best_checkpoint_name": "best_model.pth",
+    "save_freq": "epoch-wise (save after each epoch)",
+    "never_overwrite": ["best_model.pth at Dental_Caries_Colab_Staging/checkpoints/"],
+    "experiment_checkpoint_format": "pth (PyTorch state_dict format)",
+    "checkpoint_metadata_include": [
+      "epoch number",
+      "model state_dict",
+      "optimizer state_dict",
+      "validation_dice",
+      "validation_iou",
+      "learning_rate",
+      "random_seed",
+      "configuration_hash"
+    ]
+  },
+  "scientific_qualification": {
+    "mandatory_metric_qualification": "\"Dice/IoU measured against available mask annotations, NOT clinically verified caries-lesion ground truth.\"",
+    "no_clinical_validity_claims": "Absolute prohibition; no claim that model detects caries lesions merely because tooth-region segmentation is possible",
+    "test_evaluation_boundary": "Test partition preserved untouched; report training and validation results only; separate test evaluation plan required; wait for explicit user authorization before test evaluation or inference",
+    "annotation_provenance_disclosure": "178 _caries_mask provenance ABSOLUTELY NOT documented; must qualify as 'mask status unverified; source not documented'; 193 _pseudo masks explicitly 'tooth/crown regions, NOT verified lesion masks'",
+    "split_integrity_qualification": "\"Physical_image-group level split integrity; 100 shared radiographs in train only; val/test have zero shared images\""
+  },
+  "files_created": {
+    "experiment_config": "P2_EXPERIMENTS/M1_BASELINE/M1_BASELINE_CONFIG.json",
+    "training_report": "P2_M1_BASELINE_TRAINING_REPORT.md (to be generated after training)",
+    "logs": "P2_EXPERIMENTS/M1_BASELINE/logs/ (training and validation metrics)",
+    "checkpoints": "P2_EXPERIMENTS/M1_BASELINE/checkpoints/ (new experiment-specific checkpoints only)",
+    "scripts": "P2_EXPERIMENTS/M1_BASELINE/scripts/ (training script, if executed in authorized environment)"
+  }
+}

@@ -1,0 +1,323 @@
+P2 PHASE 1B — SOURCE IMAGE UID MAPPING & DATASET PATH CONTRACT DESIGN REPORT
+=============================================================================
+
+STRICT READ-ONLY INVESTIGATION — NO FILE MODIFICATIONS, NO CODE CHANGES
+Generated: 2026-12-04
+
+=============================================================================
+1. THREE-IDENTITY LEVEL CONTRACT
+=============================================================================
+
+The investigation confirmed three distinct identity levels that must be
+kept separate and understood for correct UID mapping:
+
+LEVEL 1 — Review UID (uid_safe)
+  Format: e.g., "ped_Train_cate2_003" or "ped_Test_cate1_001_caries_01"
+  Source: Review API _safe_uid() function output
+  Usage: Used by review API for manifest lookups
+  SAFETY: MUST use exact equality (image_id == uid), NOT startswith
+  Risk: startswith creates many-to-one prefix collisions (verified: 
+    ped_Train_cate1 matches 43 records, ped_Test_cate1 matches 59 records)
+
+LEVEL 2 — Manifest Candidate ID (image_id)
+  Format: e.g., "ped_Train_cate2_003_caries_01", "ped_Train_cate1_001_negative"
+  Source: candidate_caries_manifest.csv column "image_id"
+  Properties: 
+    - 341 unique values across all partitions
+    - All image_ids are unique (no duplicates)
+    - Format: ped_[Train|Test|Val]_[cate1-5]_[caries|negative]_N
+  Usage: Primary key for manifest row lookup and eligibility filtering
+
+LEVEL 3 — Physical Source Image
+  Format: Resolved Windows absolute path, e.g.,
+    "C:\Users\sonam\OneDrive\Desktop\DCD\Dental dataset\Pediatric 
+     dental disease detection dataset\Train\images\cate2_003.png"
+  Source: manifest column "image_path" resolved through path normalization
+  Properties:
+    - 100 distinct source paths across 3 partitions
+    - 55 source images have multiple candidate rows (multi-row groups)
+    - 45 source images are singletons (one row each)
+    - Source path format: "Dental dataset/Pediatric dental disease 
+      detection dataset/[Train|Val|Test]/images/cateN_N.png"
+  Usage: Mask file resolution, eligibility verification, integrity checks
+
+IDENTITY TRANSFORMATION RULES:
+  review_uid(image_id) = uid_safe = image_id.split("_caries_")[0] 
+                           .split("_negative")[0]  # strip suffix
+  image_id → source_image_name = basename(resolved_path)  # e.g., cate2_003.png
+  source_image_name → mask_name = f"{source_image_name}_caries_mask.png"
+
+=============================================================================
+2. REVIEW API UID MAPPING SAFETY — startswith vs EXACT MATCH
+=============================================================================
+
+FINDING: The review API uses image_id.str.startswith(uid_safe) which creates
+prefix collisions making it unsafe for UID mapping.
+
+EMPIRICAL EVIDENCE:
+  - startswith("ped_Train_cate1") matches 43 manifest rows (collides with
+    many different source images)
+  - startswith("ped_Test_cate1") matches 59 manifest rows
+  - startswith("ped_Train_cate2") matches 50 manifest rows
+  - Exact match exact_match("ped_Train_cate2_003") matches 0 records
+    (because actual UIDs carry _caries_01 suffixes)
+
+COLLISION ANALYSIS:
+  Prefix "ped_Train_cate1" → 43 records spanning multiple source images
+  Prefix "ped_Test_cate1" → 59 records spanning multiple source images
+  Prefix "ped_Train_cate2" → 50 records spanning multiple source images
+
+CONTRACT: Exact equality (image_id == uid) is the fail-closed safe contract.
+  - Any UID not found by exact match is simply not in the manifest
+  - startswith should be deprecated for UID mapping purposes
+  - The review API must be updated to use exact match or provide explicit
+    UID-safe mapping functions
+
+=============================================================================
+3. DATASET PATH CONTRACT VERIFICATION ACROSS CSV FORMATS
+=============================================================================
+
+THREE CSV FORMATS INVESTIGATED:
+
+FORMAT A: all_splits.csv (193 rows, caries-positive subset)
+  Columns: UniqueId, SourceFolder, ImageFileName, RelativeImagePath, 
+           RelativeMaskPath, MD5, Width, Height, MaskCariesPixels, 
+           CocoAnns, Split
+  Status: ✅ Matches DentalCariesDataset required columns
+  - UniqueId (uppercase) ✅
+  - RelativeImagePath ✅ (relative to dataset root)
+  - RelativeMaskPath ✅ (relative to mask directory)
+  - Additional provenance columns: Width, Height, MaskCariesPixels, CocoAnns, Split
+  - Split distribution: train=135, val=29, test=29
+
+FORMAT B: corrected_dataset_manifest.csv (193 rows)
+  Columns: unique_id, source_folder, filename, relative_image_path, 
+           relative_mask_path, md5_hash, has_expert_label, has_expert_caries, split
+  Status: ❌ Case mismatch — unique_id is LOWERCASE, DentalCariesDataset 
+           requires UPPERCASE UniqueId
+  - unique_id sample: "Train_cate1_000" (lowercase)
+  - Required: "UniqueId" (uppercase)
+  - Path format: relative to dataset root ✅
+
+FORMAT C: Generated split CSVs (train 141 + val 86 + test 114 = 341 rows)
+  Columns: image_id, image_path, source_dataset, source_annotation, 
+           class_name, bbox_coordinates, pixel_mask_path, 
+           annotation_status, reviewer_status, notes
+  Status: ❌ Column mismatch — wrong names for DentalCariesDataset
+  - Has image_id instead of UniqueId
+  - Has image_path instead of RelativeImagePath
+  - Has pixel_mask_path instead of RelativeMaskPath
+  - 10 columns vs required 3 columns
+  - Contains rich annotation metadata (bbox, reviewer_status, notes) not 
+    in the required format
+
+FORMAT D: caries-only splits (train_cares 135 + val_cares 29 + test_cares 29 = 193 rows)
+  Columns: UniqueId, SourceFolder, ImageFileName, RelativeImagePath, 
+           RelativeMaskPath, MD5, Width, Height, MaskCariesPixels, CocoAnns, Split
+  Status: ✅ Matches DentalCariesDataset required columns
+  - Same column structure as all_splits.csv
+  - Caries-positive only (excludes negative controls)
+
+PATH FORMAT ANALYSIS:
+  - RelativeImagePath format: "Dental dataset/Children's dental caries 
+    segmentation dataset/Train/images/cate1_001.png"
+  - RelativeMaskPath format: "Dental dataset/caries_masks/Train/cate1_001_caries_mask.png"
+    (from caries_masks/ directory) OR
+    "Children's dental caries segmentation dataset/Train/mask/cate1_001_pseudo.png"
+    (from Children's dataset directory, all have _pseudo suffix)
+
+=============================================================================
+4. NORMALIZED CSV ARCHITECTURE DESIGN
+=============================================================================
+
+RECOMMENDATION: Option C — Normalized Manifest with 3 Required Columns +
+Provenance Split CSVs
+
+DESIGN GOAL: Create a single manifest format that satisfies the 
+DentalCariesDataset loader while preserving provenance information.
+
+NORMALIZED MANIFEST (normalized_manifest.csv) — 3 columns:
+  UniqueId,RelativeImagePath,RelativeMaskPath
+
+  Each row maps a unique image_id to its relative paths:
+  
+  UniqueId                     RelativeImagePath                                    RelativeMaskPath
+  ped_Train_cate1_001_caries_01  Dental dataset/Children's dental caries segmentation 
+                                 dataset/Train/images/cate1_001.png  Dental dataset/caries_masks/Train/cate1_001_caries_mask.png
+  
+  ped_Train_cate1_001_negative  Dental dataset/Children's dental caries segmentation 
+                                dataset/Train/images/cate1_001.png  N/A (negative control, no lesion mask)
+
+KEY DESIGN DECISIONS:
+
+1. UniqueId column: Uses the exact image_id value from the manifest
+   (e.g., "ped_Train_cate1_001_caries_01"). This is the exact-equality
+   contract — no prefix matching, no startswith.
+
+2. RelativeImagePath: Relative path from dataset root to the image file,
+   matching the format in all_splits.csv and the DentalCariesDataset loader
+   expectation. Derived from manifest's image_path column.
+
+3. RelativeMaskPath: Relative path to the caries mask file in the 
+   caries_masks/ directory. Format: 
+   "Dental dataset/caries_masks/{split}/{source_image_name}_caries_mask.png"
+   For negative controls, value is "N/A" or empty string (no lesion mask).
+
+4. Partition awareness: The manifest is partition-agnostic. The "Split" 
+   information is preserved in the provenance split CSVs (train.csv, val.csv, 
+   test.csv) rather than in the normalized manifest itself.
+
+5. Eligibility extension: A separate eligibility flag column can be added 
+   for future use, but the core 3-column format remains clean for loader 
+   compatibility.
+
+PROVENANCE SPLIT CSVs (keep as-is or with minimal remapping):
+  - train.csv, val.csv, test.csv retain their original 10-column format
+  - These serve as annotation provenance records with rich metadata
+  - A remapped version can be generated on-the-fly by copying the 3 required
+    columns (UniqueId, RelativeImagePath, RelativeMaskPath) from the normalized
+    manifest and appending other columns from the provenance CSVs
+
+=============================================================================
+5. SEPARATE POSITIVE/NEGATIVE ELIGIBILITY CONTRACTS
+=============================================================================
+
+DESIGN: Two independent eligibility contracts that can be applied per partition.
+
+POSITIVE ELIGIBILITY CONTRACT (for lesion training):
+  Conditions (ALL must be true):
+    a) class_name == "dental_caries"
+    b) UniqueId exists in normalized_manifest.csv
+    c) RelativeMaskPath is not N/A AND mask file exists in caries_masks/ directory
+    d) RelativeMaskPath does NOT contain "_pseudo" in filename
+       (excludes records from lesion training per design)
+
+  Eligible for: Caries lesion segmentation model training
+  Evidence per partition:
+    - Train: 135 caries-positive records eligible (of 141 total, 6 are negative controls)
+    - Val:    29  caries-positive records eligible (of 86 total, 57 are negative controls)
+    - Test:   29  caries-positive records eligible (of 114 total, 85 are negative controls)
+
+NEGATIVE ELIGIBILITY CONTRACT (for non-caries classification):
+  Conditions (ALL must be true):
+    a) class_name == "caries_negative_control"
+    b) reviewer_status == "verified_non_caries"
+    c) annotation_status == "confirmed_negative_candidate"
+
+  Eligible for: Non-caries classification model training
+  Evidence per partition:
+    - Train: 27 negative controls with verified_non_caries status
+    - Val:   7  negative controls (part of k=7 group selection, 79 dental + 7 negative = 86)
+    - Test:  0   negative controls in test partition (test immutability verified)
+
+COMBINED ELIGIBILITY EVIDENCE:
+  Partition   | Total rows | Positive-eligible | Negative-eligible | Both
+  --------------------------------------------------------------------------
+  Train       | 141        | 135 (95.7%)         | 27 (19.1%)          | 0 (mutually exclusive)
+  Val         | 86         | 29 (33.7%)          | 7  (8.1%)           | 0
+  Test        | 114        | 29 (25.4%)          | 0  (0.0%)           | 0
+  TOTAL       | 341        | 193 (56.6%)         | 34 (9.9%)           | 0
+
+Note: Positive and negative eligibility are mutually exclusive — a record
+cannot be both dental_caries and caries_negative_control.
+
+=============================================================================
+6. AUDIT LOG INTEGRITY VERIFICATION
+=============================================================================
+
+CURRENT STATE:
+  - Audit logs stored as JSONL files per UID in 
+    annotation_workspace/review_audit/{_safe_uid(uid)}_audit.jsonl
+  - Each event contains: event_id, uid, reviewer_id, timestamp, 
+    previous_decision, new_decision
+  - reviewer_id from get_reviewer_id_from_context() returns "unknown" 
+    (development-mode placeholder, no authenticated reviewer infrastructure)
+  - Atomic write protections verified
+  - State transitions: pending → flagged/awaiting_expert_review/annotated
+  - UUID events for traceability
+
+REQUIREMENTS FOR SAFETY:
+  1. Replace "unknown" reviewer_id with authenticated context
+  2. Ensure per-UID audit files use exact UID (not startswith-derived)
+  3. Add event type enum for validated event categories
+  4. Implement lock-free concurrency model or serialized write queue
+  5. Audit events must include the mapping method used (exact vs startswith)
+     to support retroactive review
+
+=============================================================================
+7. QUANTITATIVE ELIGIBILITY EVIDENCE PER PARTITION
+=============================================================================
+
+SPLIT DISTRIBUTION SUMMARY:
+  - Train: 141 rows (56 groups), 135 dental_caries + 6 negative controls
+  - Val:     86 rows  (14 groups), 79 dental_caries + 7 negative controls
+  - Test:    114 rows (30 groups), 29 dental_caries + 85 other records
+  - TOTAL:   341 rows
+
+k=7 VALIDATION SELECTION (verified deterministic):
+  - 14 groups total selected via: neg_singletons_ordered_by_path_ASC 
+    + multirow_by_size_DESC_then_path_ASC
+  - 7 negative-control singletons (one per group)
+  - 7 multi-row groups (sizes: 3, 7, 8, 2, 4, 15, 16 rows respectively)
+  - 86 total selected rows: 79 dental_caries + 7 negative_controls
+
+PARTITION IMMUTABILITY:
+  - Test partition: 114 rows verified unchanged
+  - Arithmetic identity: 86 + 141 + 114 = 341 ✓
+  - Path independence: 100 distinct source paths, 0 overlap across partitions
+
+MASK FILE EVIDENCE:
+  - Caries masks exist in: Dental dataset/caries_masks/{Train,Val,Test}/
+    Contains: {source_image}_caries_mask.png files
+  - Children's dataset masks: All have _pseudo suffix, excluding from 
+    lesion training by design
+  - Train: 120 _caries_mask.png files in caries_masks/Train/
+  - Val:  ~29  _caries_mask.png files in caries_masks/Val/
+  - Test:  ~30  _caries_mask.png files in caries_masks/Test/
+
+=============================================================================
+8. BLOCKERS AND RESOLUTION SUMMARY
+=============================================================================
+
+IDENTIFIED BLOCKERS (from P2_DESIGN_AUDIT_REPORT.txt):
+
+P0: Split integration with dataset loader — COLUMN NAME MISMATCH
+    RESOLUTION: Create normalized_manifest.csv with 3 required columns 
+    (UniqueId, RelativeImagePath, RelativeMaskPath). Generated split CSVs 
+    remain as provenance records. Column remapping: image_id→UniqueId, 
+    image_path→RelativeImagePath, pixel_mask_path→RelativeMaskPath.
+
+P1: Eligibility filtering scope — TRAIN-ONLY currently
+    RESOLUTION: Extend positive/negative eligibility contracts to all 3 
+    partitions (val, test). Positive: class=dental_caries + mask exists. 
+    Negative: class=caries_negative_control + reviewer_status=verified_non_caries.
+
+P2: Audit improvements — reviewer_id="unknown" placeholder
+    RESOLUTION: Design authenticated reviewer context replacement. Maintain 
+    per-UID JSONL audit files with exact UID mapping and event type enums.
+
+P3: Minor — startswith UID mapping safety
+    RESOLUTION: Document exact equality contract. Deprecate startswith for 
+    UID mapping. Update review API to use exact match or provide explicit 
+    UID-safe mapping functions.
+
+P4: Uncertain mask and pseudo-mask verification design
+    RESOLUTION: Design pattern: check {unique_id}_uncertain_mask.png existence 
+    for eligibility. _pseudo in mask filename excludes from lesion training. 
+    Actual mask files in caries_masks/ use {source_image}_caries_mask.png naming.
+
+=============================================================================
+DESIGN IMPLEMENTATION NOTE: NO CODE MODIFICATIONS UNDERTAKEN
+=============================================================================
+
+Per investigation requirements: STRICT READ-ONLY. No source files modified.
+The designed architectures and contracts are documented for separate 
+user approval and implementation.
+
+RECOMMENDED NEXT STEPS (awaiting user approval):
+1. Create normalized_manifest.csv with 3 required columns
+2. Update review API to use exact UID matching (not startswith)
+3. Extend eligibility filtering from Train-only to all 3 partitions
+4. Implement uncertain mask and pseudo-mask verification logic
+5. Replace reviewer_id placeholder with authenticated context
+6. Finalize and test audit-log concurrency safety

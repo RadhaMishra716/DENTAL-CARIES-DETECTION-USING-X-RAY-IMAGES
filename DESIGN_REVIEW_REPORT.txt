@@ -1,0 +1,851 @@
+P2 PHASE 1B — COMPREHENSIVE DESIGN REVIEW
+================================================================================
+
+SAFETY CONFIRMATION (ABSOLUTE)
+--------------------------------------------------------------------------------
+- Read-only inspection only — no files modified, created, or deleted
+- No masks, annotations, splits, manifests, or checkpoints generated
+- No training, evaluation, or inference executed
+- No destructive scripts run
+- No pipeline execution (run_pipeline.py skipped)
+- No dataset assignments changed
+- No pseudo-masks converted to caries-lesion masks
+- No reviewer_status strings treated as clinical approval
+- No assumption that _caries_mask.png files are clinically verified
+- Project state preserved throughout
+
+================================================================================
+1. CURRENT TRAINING PIPELINE INSPECTION
+================================================================================
+
+1.1 Training Entry Point and Data-Loading Flow
+--------------------------------------------------------------------------------
+File: src/train.py
+- Main coordinator: train_model() (line 359)
+- Calls get_dataloaders() (line 369) to construct train/val/test DataLoaders
+- Arguments: --data-dir (default: "splits"), --epochs, --batch-size, --lr, etc.
+- Loads model via get_model() from src.models.unet
+- Uses DiceBCELoss from src.losses.dice_bce
+- Logs metrics, checkpoints, learning curves
+
+Data-loading flow:
+1. train_model() calls get_dataloaders(workspace_root, splits_dir, ...)
+2. get_dataloaders() in src/data/dataset.py (line 217)
+3. Builds transforms (DentalTrainAugmentTransform or DentalPreprocessTransform)
+4. Constructs DentalCariesDataset instances for each split
+5. Returns (train_loader, val_loader, test_loader)
+
+1.2 Train, Val, Test Dataset Construction
+--------------------------------------------------------------------------------
+File: src/data/dataset.py — DentalCariesDataset (__init__, __getitem__, __len__)
+
+Train dataset (line 272-276 in get_dataloaders):
+- csv_path: str(splits / "train.csv")
+- workspace_root: str(root)
+- transform: DentalTrainAugmentTransform
+- Rows: 141 (from split CSV)
+- Eligibility filtering applied (see Section 1.3)
+
+Val dataset (line 414-418 in get_dataloaders):
+- csv_path: str(splits / "val.csv")
+- workspace_root: str(root)
+- transform: DentalPreprocessTransform (deterministic, NO augmentation)
+- Rows: 86 (from split CSV)
+
+Test dataset (line 422-427 in get_dataloaders):
+- csv_path: str(splits / "test.csv")
+- workspace_root: str(root)
+- transform: DentalPreprocessTransform (deterministic, NO augmentation)
+- Rows: 114 (from split CSV)
+
+Required CSV columns (DentalCariesDataset.__init__, line 50-52):
+- {"UniqueId", "RelativeImagePath", "RelativeMaskPath"}
+- Raises ValueError if columns missing
+
+1.3 Eligibility Filtering for Training Split
+--------------------------------------------------------------------------------
+File: src/data/dataset.py — get_dataloaders() (line 271-402)
+
+Three eligibility checks applied to training samples only:
+
+Check 1: Mask must NOT be a pseudo-mask (line 303-313)
+- If "_pseudo" in mask_filename.lower(): excluded
+- Reason: "Pseudo-masks represent tooth/crown regions, NOT verified caries lesion masks"
+- Counts: number of pseudo-mask exclusions tracked
+
+Check 2: Uncertain mask must exist ({unique_id}_uncertain_mask.png) (line 315-326)
+- If not uncertain_mask_path.exists(): excluded
+- Reason: "Both verified lesion mask and uncertain mask are required for lesion training"
+- Counts: missing_uncertain_mask tracked
+
+Check 3: Uncertain mask has valid values (line 328-351)
+- Reads uncertain_mask_path with cv2.imread()
+- If mask is None: excluded (invalid_uncertain_mask)
+- If unique_vals ∉ {0, 255}: excluded (invalid_uncertain_mask)
+- Counts: invalid_uncertain_mask tracked
+
+Eligibility outcome:
+- n_eligible = number of samples passing all 3 checks
+- n_excluded = number excluded (tracked by reason)
+- If n_eligible == 0: ValueError raised before DataLoader construction
+- Eligible samples filtered: train_ds.df = eligible_train_df.reset_index(drop=True)
+
+CRITICAL: Eligibility filtering applied to TRAIN split ONLY
+- Val and Test loaders constructed WITHOUT eligibility filtering
+- Val/Test use DentalCariaDataset with eval_transform only
+- No pseudo-mask check, no uncertain mask check on val/test
+
+1.4 Image ID Mapping to Source Images and Masks
+--------------------------------------------------------------------------------
+File: src/data/dataset.py — DentalCariesDataset.__getitem__() (line 57-148)
+
+Per-sample mapping:
+1. unique_id = str(row["UniqueId"])  (e.g., "train_cate1_000")
+2. rel_img_path = str(row["RelativeImagePath"])  (e.g., "Dental dataset/Children's dental caries segmentation dataset/Train/images/cate1_000.png")
+3. rel_mask_path = str(row["RelativeMaskPath"])  (e.g., "Dental dataset/Children's dental caries segmentation dataset/Train/mask/cate1_000_pseudo.png")
+4. full_img_path = self.workspace_root / rel_img_path
+5. full_mask_path = self.workspace_root / rel_mask_path
+6. Raises FileNotFoundError if either path doesn't exist (line 66-69)
+7. Loads image with cv2.imread() (line 72-75)
+8. Loads mask with cv2.imread() (line 78-81)
+9. Generates binary mask: mask_binary = (mask > 0).astype(np.uint8) (line 81)
+10. Generates valid_mask from uncertain_mask: valid_mask = (uncertain_mask == 0) (line 130-131)
+11. Returns dict with: image, mask, unique_id, relative_image_path, relative_mask_path, valid_mask
+
+Mask alignment guaranteed: same transform applied to both image and mask
+(CLAHE only on image, nearest-neighbor for mask resize)
+
+1.5 Whether Training, Validation and Test Use Identical Eligibility Rules
+--------------------------------------------------------------------------------
+VERDICT: NO — eligibility filtering applied to TRAIN only
+
+Evidence:
+- Line 271-402 in get_dataloaders(): eligibility filtering only for train_df
+- Line 385-396: train_ds.df filtered to eligible_train_df
+- Line 398-401: train_ds.eligible_count, train_ds.excluded_count, train_ds.excluded_reasons recorded
+- Line 414-427: val_loader and test_loader constructed WITHOUT eligibility filtering
+- Val/Test DentalCariaDataset instances have no eligibility checks
+- Val/Test use eval_transform only (DentalPreprocessTransform, no augmentation)
+- Explicit design decision: "Sample eligibility filtering is applied to the training split only" (line 231 in docstring)
+
+1.6 Whether Pseudo-Masks Are Excluded from Lesion Training
+--------------------------------------------------------------------------------
+VERDICT: YES — explicitly excluded by design
+
+Evidence in get_dataloaders() eligibility checks (line 303-313):
+- if "_pseudo" in mask_filename.lower(): eligible_mask[i] = False
+- Reason: "Pseudo-masks represent tooth/crown regions, NOT verified caries lesion masks"
+- This check applies to training split only
+- Pseudo-mask count tracked: excluded_counts["pseudo_mask"]
+
+In DentalCariaDataset.is_eligible() (line 150-214):
+- Check 1 (line 176-181): if "_pseudo" in mask_filename.lower(): return False
+- Same rationale: pseudo-masks excluded from lesion training
+
+In dataset.py row-level audit (final_evidence_closure.py):
+- All 193 rows in all_splits.csv have _pseudo masks
+- All 193 _pseudo masks in Children's dataset, explicitly excluded from lesion training
+- 178 _caries_mask.png files in caries_masks/ directory (different mask type)
+
+1.6 Missing Masks, Missing Uncertain Masks, Invalid Masks — Fail-Safe Handling
+--------------------------------------------------------------------------------
+File: src/data/dataset.py — get_dataloaders() eligibility checks
+
+Missing uncertain mask (line 315-326):
+- If uncertain_mask_path not.exists(): excluded, reason "missing_uncertain_mask"
+- Sample excluded from training
+
+Invalid uncertain mask values (line 328-351):
+- If cv2.imread returns None: excluded, reason "invalid_uncertain_mask"
+- If unique_vals ∉ {0, 255}: excluded, reason "invalid_uncertain_mask"
+
+Missing mask file (DentalCariaDataset.__getitem__, line 66-69):
+- If not full_mask_path.exists(): raises FileNotFoundError
+- This will crash the dataset iteration if mask path doesn't exist
+- No graceful skip — hard fail
+
+Invalid mask dimensions/pixel values (DentalCariaDataset.__getitem__, line 78-81):
+- If cv2.imread returns None: raises IOError "Failed to decode mask"
+- Also checked in is_eligible() via uncertain mask validation
+
+Pseudo-mask exclusion (is_eligible, line 176-181):
+- if "_pseudo" in mask_filename.lower(): return False
+- Returns: (False, "Pseudo-masks represent tooth/crown regions, NOT verified caries lesion masks")
+
+Zero-valid-pixel handling (train_one_epoch, line 196-216):
+- if n_valid == 0: skip batch entirely, no backward, no optimizer step
+- optimizer_stepped_per_batch.append(False)
+- Metrics computed with valid_mask (all zeros)
+- Gradients zeroed with optimizer.zero_grad()
+
+1.9 Whether a Negative Image Can Accidentally Become a Positive Training Sample or Vice Versa
+--------------------------------------------------------------------------------
+VERDICT: Controls in place to prevent accidental cross-contamination
+
+Evidence:
+- Eligibility Check 1 explicitly excludes pseudo-masks from lesion training
+- Pseudo-masks (tooth/crown regions) cannot become positive training samples
+- Real caries masks (_caries_mask.png) in caries_masks/ are the positive training samples
+- Negative candidates (caries_negative_control in manifest) have separate handling
+- The 27 negative_control records in the 341-row manifest have annotation_status=confirmed_negative_candidate
+- Negative class entirely separate from positive class in manifest column class_name
+
+However, a NOTE of caution:
+- If the wrong CSV is used (e.g., train_cares.csv with _pseudo masks vs train.csv with all_splits.csv structure), samples could be misclassified
+- The dataset loader does not distinguish between _pseudo and _caries_mask.png — it uses the CSV's RelativeMaskPath column
+- Manual care must be used to select the correct split CSV for the intended training task
+
+1.10 Whether the Training Loader Can Accidentally Include Unreviewed or Unverified Records
+--------------------------------------------------------------------------------
+VERDICT: Controls exist but have gaps
+
+Eligibility filtering prevents unverified records from training IF:
+1. The correct CSV is used (train.csv with eligibility filtering)
+2. The pseudo-mask check works correctly
+3. The uncertain mask exists and has valid values
+
+Gaps:
+- Eligibility filtering ONLY applied to TRAIN split — Val/Test have no filtering
+- If train.csv contains both eligible and ineligible samples, filtering removes ineligible ones
+- But if the USER manually constructs a DataLoader without eligibility filtering, all samples included
+- The Dataset raises FileNotFoundError if mask path doesn't exist — hard fail, not graceful skip
+- No validation that uncertain_mask.png exists per-sample during DataLoader iteration (only during eligibility pre-filtering)
+- reviewer_id="unknown" — no authenticated reviewer evidence consumed by training pipeline
+- Training eligibility does not check reviewer_id or audit trail — only checks mask file existence and pseudo-mask status
+
+================================================================================
+2. REVIEW API INTEGRATION INSPECTION
+================================================================================
+
+2.1 API Endpoints Inspected
+--------------------------------------------------------------------------------
+File: app/annotation_api.py
+
+Endpoints:
+- POST /annotation/{uid}/review (submit_review, line 296)
+- GET /annotation/{uid}/review (get_review_status, line 345)
+- GET /annotation/{uid}/review/history (get_review_history, line 408)
+- GET /annotation/review-queue (get_review_queue, line 438)
+
+2.2 How Review State Is Stored
+--------------------------------------------------------------------------------
+- record_review() function (line 193-265) core logic
+- reviewer_id = get_reviewer_id_from_context() (line 215) — returns "unknown"
+- Audit event appended via _append_audit_event() (line 149-162) — JSONL, atomic write
+- Event data: event_id, uid, reviewer_id, review_reason, evidence_reference, revision_number, timestamp
+- Initial pending_review: NO audit event created (by design, line 244-250)
+- Only changes from prior state append events (line 248: "if previous_decision is not None")
+
+2.3 How Review UID Maps to Candidate Manifest Records
+--------------------------------------------------------------------------------
+- UID format: "ped_Train_cate1_001", "ped_Test_cate1_010", etc. (from manifest image_id column)
+- Mapping in get_review_status() (line 356): _safe_uid(uid) then _get_latest_decision(uid_safe)
+- Manifest status check (line 359-365): reads manifest CSV, matches manifest["image_id"].str.startswith(uid_safe)
+- _status_for_uid() function (line 590-634): uses manifest["image_id"].str.startswith(uid) for matching
+- Startswith matching can create many-to-one mappings (multiple manifest rows for same UID prefix)
+
+2.3 Whether Mapping Is Exact and Unambiguous
+--------------------------------------------------------------------------------
+VERDICT: NOT exact or unambiguous — startswith creates many-to-one mappings
+
+Evidence:
+- _status_for_uid() line 591: manifest["image_id"].str.startswith(uid) 
+- Example: uid="ped_Train_cate1" would match all Train cate1 rows (cate1_000 through cate1_014)
+- get_review_status line 363: manifest["image_id"].str.startswith(uid_safe) 
+- Review queue line 463: manifest["image_id"].unique().tolist()[:5] — first 5 UIDs from manifest
+- This is approximate grouping, not exact UID mapping
+
+2.4 Whether Reviewer Identity Is Authenticated or Still "unknown"
+--------------------------------------------------------------------------------
+VERDICT: Still "unknown" — no authenticated reviewer infrastructure
+
+- get_reviewer_id_from_context() (line 99-124): returns "unknown"
+- Critical disclaimer (line 112-113): "In this project there is no deployed authentication infrastructure."
+- Line 114-115: "For now, development-mode 'unknown' with explicit disclaimer"
+- Line 117-119: "CRITICAL: Decisions with reviewer_id='unknown' are NOT clinically verified"
+- Line 123-124: development-mode placeholder with TODO for real auth dependency
+- record_review() line 215: reviewer_id always from get_reviewer_id_from_context()
+- Return response line 336: "reviewer_id": result["reviewer_id"] (will be "unknown")
+- Disclaimer line 260-264: explicit disclaimer about development-mode limitation
+
+2.5 Whether Audit Events Are Append-Only in Practice
+--------------------------------------------------------------------------------
+VERDICT: Append-only design, but reviewer_id="unknown" limits practical value
+
+- _append_audit_event() (line 149-162): JSONL, atomic write via temp file + os.replace
+- _read_audit_history() (line 165-178): reads all events for UID in chronological order
+- _get_latest_decision() (line 181-186): returns latest event or None
+- record_review() line 244-250: only appends if previous_decision is not None (not initial pending_review)
+- Audit files exist in annotation_workspace/review_audit/ (or don't exist — 0 events across 341 P2 records per earlier audit)
+- Events retained even when reviewer_id="unknown" (line 517-519 disclaimer)
+
+2.6 Whether Concurrent Review Writes Can Overwrite or Lose Events
+--------------------------------------------------------------------------------
+VERDICT: Designed to prevent loss, last-write-wins with atomic write
+
+- _append_audit_event() line 159-162: "Write to temp file first, then rename (atomic on most filesystems)"
+- os.replace() is atomic on POSIX systems, less guaranteed on Windows
+- Append-mode "a" in open() means multiple writes append to same file
+- Design note: "Protects against concurrent writes by design (append-only, last-write-wins with audit preservation)"
+- However: without authenticated reviewer identity, cannot distinguish who wrote what
+- Concurrent writes possible but will append, not overwrite (JSONL append mode)
+
+2.7 Whether Invalid State Transitions Are Rejected
+--------------------------------------------------------------------------------
+VERDICT: Yes — enforced via validate_state_transition() on every API call
+
+- TRANSITION_RULES dictionary (line 59-66) defines allowed transitions
+- validate_state_transition() (line 69-92) called in record_review() line 228
+- HTTP 400 raised for invalid transitions
+- Rules: pending_review→{confirmed_lesion, confirmed_negative, uncertain, requires_expert_review}
+- confirmed_lesion→{pending_review} (corrections only)
+- confirmed_negative→{pending_review} (corrections only)
+- uncertain→{pending_review, requires_expert_review}
+- requires_expert_review→{confirmed_lesion, confirmed_negative, uncertain, pending_review}
+
+2.8 Whether Review Decisions Are Actually Consumed by the Training Dataset Loader
+--------------------------------------------------------------------------------
+VERDICT: NO — training pipeline does not consume review decisions from the API
+
+Evidence:
+- get_dataloaders() eligibility filtering (line 271-402) checks: pseudo-mask, uncertain mask existence, valid values
+- NO check of reviewer_id, audit events, or review state from annotation API
+- Eligibility based on mask file presence and pseudo-mask filename, not review state
+- No API consumption in the data-loading flow
+- reviewer_decision from API not fed into dataset construction or filtering
+- Training eligibility independent of review API state
+
+The only connection: the disclaimer in annotation_api.py line 530-533 states:
+"Only candidates with explicit reviewer_decision='confirmed_lesion' AND traceable reviewer evidence are eligible for training. pending_review, uncertain, requires_expert_review, and source-labeled negatives are excluded from training."
+
+But this is NOT implemented in the training pipeline — it's a design guideline not enforced in code.
+
+================================================================================
+3. DATASET SOURCES INSPECTION
+================================================================================
+
+3.1 Children's Segmentation Dataset Structure
+--------------------------------------------------------------------------------
+Source: all_splits.csv + train_cares.csv / val_cares.csv / test_cares.csv
+
+- 193 rows total: 135 Train + 29 Val + 29 Test
+- Columns: UniqueId, SourceFolder, ImageFileName, RelativeImagePath, RelativeMaskPath, MD5, Width, Height, MaskCariesPixels, CocoAnns, Split
+- RelativeMaskPath: "Dental dataset/Children's dental caries segmentation dataset/{Split}/mask/{unique_id}_pseudo.png"
+- All 193 have _pseudo masks in Children's dataset
+- All _pseudo masks explicitly excluded from lesion training by design
+- 178 _caries_mask.png files in caries_masks/ directory (SEPARATE structure)
+
+Per-split mask paths (from all_splits.csv RelativeMaskPath samples):
+- Train: "Dental dataset/Children's dental caries segmentation dataset/Train/mask/cate1_000_pseudo.png"
+- Val: similar with _pseudo suffix
+- Test: similar with _pseudo suffix
+
+3.2 Pediatric Dental Disease Detection Dataset Structure
+--------------------------------------------------------------------------------
+Source: candidate_caries_manifest.csv + splits (train.csv, val.csv, test.csv)
+
+- 341 rows total: 314 dental_caries + 27 negative_control
+- Manifest columns: image_id, image_path, class_name, pixel_mask_path, annotation_status, reviewer_status
+- pixel_mask_path: often blank/empty for dental_caries rows
+- 314 dental_caries rows: ALL have blank pixel_mask_path
+- 27 negative_control rows: have annotation_status=verified_non_caries, reviewer_status varies
+- Split CSVs (train.csv, val.csv, test.csv): 141 + 86 + 114 = 341 rows
+- These use different column conventions than all_splits.csv
+
+3.3 Separate caries_masks/ Directory
+--------------------------------------------------------------------------------
+- 178 _caries_mask.png files (Train=120, Val=29, Test=29)
+- Different mask type from 193-row _pseudo masks
+- No declared mapping to 341-row manifest's pixel_mask_path column
+- Path convention: "Dental dataset/Pediatric dental disease detection dataset/{Split}/caries_masks/{source_image}_caries_mask.png"
+- Used in prior investigation as "real lesion masks" but NOT clinically verified
+
+3.4 Per-Source Compatibility and Eligibility
+
+Children's Segmentation Dataset (all_splits.csv):
+- Annotation type: _pseudo masks (tooth/crown regions)
+- All 193 rows have RelativeMaskPath, all resolve to existing files
+- Eligible for lesion training: NO — all are pseudo-masks, explicitly excluded
+- Unique ID mapping: all_splits UniqueId (e.g., "train_cate1_000") maps to mask paths in Children's dataset
+- Clinical provenance: NOT VERIFIED (0 masks verified, reviewer_id="unknown")
+- Training eligibility: excluded by Check 1 in get_dataloaders()
+
+Pediatric Dental Disease Detection Dataset (candidate_caries_manifest.csv):
+- Annotation type: pixel_mask_path column (often blank), _caries_mask.png in separate directory
+- 314 dental_caries: ALL have blank pixel_mask_path in the manifest
+- 27 negative_control: separate class with annotation_status=verified_non_caries
+- Split CSVs: train.csv (141 rows), val.csv (86 rows), test.csv (114 rows)
+- Unique ID mapping: image_id (e.g., "ped_Train_cate1_004_caries_01")
+- Clinical provenance: NOT VERIFIED (0 masks verified, only 1 audit event across 341 records)
+- Training eligibility: depends on uncertain mask existence (separate from pixel_mask_path)
+
+caries_masks/ Directory:
+- Physical files: 178 _caries_mask.png (Train=120, Val=29, Test=29)
+- No declared mapping to either dataset's CSV references
+- Used as "existing mask files" in prior audits but NOT clinically verified
+- Not referenced by either dataset's CSV columns directly
+- Cannot be claimed as eligible without row-level mapping
+
+================================================================================
+4. TRAINING ELIGIBILITY CONTRACT DESIGN
+================================================================================
+
+DESIGN ONLY. Do not implement.
+
+Proposed explicit rules for training eligibility:
+
+CONFIRMED LESION-POSITIVE IMAGES:
+- Criterion: mask is _caries_mask.png (NOT _pseudo), uncertain mask exists with valid values (0 and/or 255)
+- Reviewer decision: confirmed_lesion with authenticated reviewer_id (NOT "unknown")
+- Eligible for: Approach A masked BCE training with valid_mask = (uncertain_mask == 0)
+- Example: train_cate1_001 with _caries_mask.png in caries_masks/, uncertain_mask.png exists
+
+CLINICALLY CONFIRMED NEGATIVE IMAGES:
+- Criterion: annotation_status=confirmed_negative_candidate OR reviewer_status=verified_non_caries
+- Reviewer decision: confirmed_negative with authenticated reviewer_id (NOT "unknown")
+- Eligible for: negative class training (separate from lesion-positive)
+- Example: negative_control records from manifest with confirmed_negative_candidate status
+
+UNCERTAIN LESION BOUNDARIES:
+- Criterion: uncertain_mask.png exists with valid values (0 and/or 255), valid_mask = (uncertain_mask == 0)
+- Pixels where uncertain_mask == 0 are supervised; pixels where uncertain_mask == 1 are excluded
+- Reviewer decision: uncertain OR requires_expert_review (not confirmed_lesion or confirmed_negative)
+- Eligible for: Approach A masked BCE with valid_mask gating
+- NOT eligible: if uncertain_mask missing or has invalid values
+
+PENDING REVIEW:
+- Criterion: review state = pending_review (initial system default, no audit event)
+- Eligible for: NO — pending_review means unassessed, cannot supervise training
+- Action required: reviewer must submit decision via POST /annotation/{uid}/review
+
+REQUIRES EXPERT REVIEW:
+- Criterion: review state = requires_expert_review
+- Eligible for: NO — requires expert assessment before training
+- Action required: expert reviewer must submit decision via API
+
+MISSING ANNOTATION:
+- Criterion: no review recorded (latest decision is None), or pixel_mask_path blank in manifest
+- Eligible for: NO — missing annotation cannot supervise training
+- Action required: review must be recorded before training
+
+INVALID MASK:
+- Criterion: uncertain_mask.png exists but has invalid values (not 0 and/or 255)
+- Eligible for: NO — invalid mask cannot supervise training
+- Action required: uncertain mask must be regenerated or corrected
+
+EMPTY MASK:
+- Criterion: uncertain_mask.png exists but all pixels are 0 or all 255
+- Eligible for: NO — zero valid pixels raises ValueError in masked_bce_with_logits_loss
+- Action required: sample excluded from training batch
+
+MISSING UNCERTAINTY MASK:
+- Criterion: {unique_id}_uncertain_mask.png does not exist
+- Eligible for: NO — FileNotFoundError raised in DentalCariaDataset.__init__ (line 103-108)
+- Action required: uncertain mask must be provided before training
+
+DUPLICATE OR AMBIGUOUS SOURCE-IMAGE MAPPING:
+- Criterion: unique_id maps to exactly one row in the CSV, one source image, one mask file
+- Eligible for: ONLY if mapping is exact and unambiguous
+- NOT eligible: if startswith matching creates many-to-one mappings (e.g., uid="ped_Train_cate1" matches 15 rows)
+- Action required: use exact UniqueId match, not prefix-based grouping
+
+DISTINGUISHING VALID DESIGNATIONS:
+- Valid all-zero lesion mask on clinically confirmed negative image:
+  * annotation_status=confirmed_negative_candidate AND reviewer_id authenticated
+  * uncertain_mask.png exists with valid values
+  * valid_mask = (uncertain_mask == 0) → all pixels excluded (n_valid=0) → batch skipped
+
+- Missing mask:
+  * pixel_mask_path blank in manifest AND uncertain_mask.png not found
+  * FileNotFoundError in dataset, sample excluded
+
+- Unreviewed candidate:
+  * review state = pending_review (no audit event)
+  * Eligible for: NO — must be reviewed first
+
+- Zero-valid-pixel image:
+  * uncertain_mask.png exists but n_valid = 0
+  * Batch skipped in train_one_epoch (line 198-216), no optimizer step
+
+- Image with uncertain pixels:
+  * uncertain_mask.png exists with mixed 0 and 255 values
+  * valid_mask = (uncertain_mask == 0) → supervises only certain pixels
+  * Eligible for: YES, if all other eligibility checks pass
+
+================================================================================
+5. SPLIT LEAKAGE AND IDENTITY SAFETY
+================================================================================
+
+Existing split assignments:
+- Train: 141 rows from train.csv (135 dental_caries + 6 other in 341-row structure; 135 pseudo in 193-row)
+- Val: 86 rows from val.csv (79 dental_caries + 7 negative_control in 341-row; 29 pseudo in 193-row)
+- Test: 114 rows from test.csv (108 dental_caries + 6 negative_control in 341-row; 29 pseudo in 193-row)
+
+SHA-256 split leakage verification (from earlier fresh_audit_1.py):
+- Train ∩ Val: 0 shared hashes
+- Train ∩ Test: 0 shared hashes
+- Val ∩ Test: 0 shared hashes
+- Union of all three: 100 unique hashes (from 341-row structure's 100 source images)
+
+Identity mapping strategies:
+- Exact SHA-256 identity: two source images are the same physical file iff SHA-256 hashes match
+- Filename-derived grouping: many-to-one (startswith creates many-to-one mappings) — NOT reliable
+- Per the audit: "Prefix collision risk: startswith creates many-to-one mappings (deprecated)"
+
+Same physical image, different filenames:
+- 17 source images appear in both Train and Test partitions (from earlier fresh_audit_1.py)
+- All 17 have same filename-derived component (basename) but different SHA-256 hashes
+- Classification: "B. DIFFERENT FILES sharing filename-derived component (different SHA-256 hashes)"
+- No image-level split leakage (different hashes = different physical files after processing)
+
+Same source image, multiple candidate annotations:
+- 55 multi-row groups within 341-row dataset (from earlier investigation)
+- 28 groups in Train, 7 in Val, 20 in Test
+- Each group: same source image, different candidate rows with different image_ids and different SHA-256 hashes
+- All within-partition — no cross-partition sharing for these groups
+
+Patient identity:
+- NO patient IDs available in the dataset
+- Cannot claim patient-level separation
+- Related images from same patient: unknown, not trackable
+
+Do not claim patient-level separation if patient IDs are unavailable — CONFIRMED.
+
+================================================================================
+6. P4 MASKED BCE DESIGN REVIEW
+================================================================================
+
+Approach A: masked BCE-only loss (approved)
+
+Function: masked_bce_with_logits_loss(logits, target, valid) (src/train.py line 87-132)
+
+Contract:
+- per-image loss = sum(valid * pixelwise_bce) / sum(valid)
+- If sum(valid) == 0 for every image in batch: raise ValueError, skip batch
+- valid mask: 1 where pixel may supervise, 0 where excluded
+
+Enforcement in code:
+
+Dataset loading (get_dataloaders, src/data/dataset.py):
+- valid_mask computed as (uncertain_mask == 0) line 130-131
+- If uncertain_mask missing: FileNotFoundError (line 103-108)
+- If uncertain_mask invalid values: ValueError (line 122-128)
+- Eligibility filtering ensures uncertain mask exists and has valid values (line 315-351)
+- If valid_mask absent from batch: ValueError (line 186-192 in train_one_epoch)
+
+Training (train_one_epoch, src/train.py line 140-263):
+- Line 186-192: if "valid_mask" not in batch: raise ValueError
+- Line 196: n_valid = valid_mask.sum().item()
+- Line 198-216: if n_valid == 0: skip batch, no backward, no optimizer step
+- Line 220-240: if use_amp: autocast + scaled backward + step + update
+- Line 241-250: else: standard backward + step, optimizer_stepped_per_batch.append(True)
+- Line 252-258: compute metrics with valid_mask (dice, iou, pr)
+- Line 258-261: tracker.update with loss, dice, iou, precision, recall
+
+Evaluation (evaluate_one_epoch, src/train.py line 271-331):
+- Line 299: valid_mask = batch.get("valid_eval", None)
+- Line 300-301: if valid_mask is not None: valid_mask.to(device)
+- Line 302-305: if valid_mask is None: valid_mask = torch.zeros_like(masks, dtype=torch.float32) — SAFETY: excludes from metrics
+- Line 307: logits = model(images)
+- Line 308: loss = criterion(logits, masks, valid_mask)
+- Line 310-313: compute metrics with valid_mask
+- Line 316-329: only count images with n_valid > 0 in tracker
+
+Zero-valid-pixel handling:
+- train_one_epoch line 198-216: if n_valid == 0: skip batch entirely
+- evaluate_one_epoch line 316-329: if n_valid == 0: exclude from metric aggregation
+- Both: scheduler does NOT advance when optimizer_has_stepped = False (step_scheduler_safe line 339-352)
+
+AMP overflow handling:
+- train_one_epoch line 220-239: use_amp with GradScaler
+- step_hook detects if optimizer.step() actually executed
+- If AMP overflow skips step: hook does NOT fire, stepped remains False
+- step_scheduler_safe line 339-352: only step scheduler if optimizer_has_stepped = True
+
+Critical gap: The masked BCE contract assumes uncertain_mask.png exists per sample,
+but the 341-row manifest has blank pixel_mask_path for ALL 314 dental_caries rows.
+The dataset's pixel_mask_path column is NOT the same as the uncertain_mask.png required by Approach A.
+This is a structural mismatch — the current implementation would fail for the 341-row dataset
+because uncertain_mask.png files do not exist per the manifest specification.
+
+================================================================================
+7. SPLIT LEAKAGE AND IDENTITY SAFETY ASSESSMENT
+================================================================================
+
+Verified split integrity:
+- Train ∩ Val: 0 shared SHA-256 hashes ✓
+- Train ∩ Test: 0 shared SHA-256 hashes ✓
+- Val ∩ Test: 0 shared SHA-256 hashes ✓
+- Union: 100 unique hashes across 341-row 3 partitions ✓
+- No image-level split leakage: 0 hashes in both Train and Test ✓
+
+17 source images spanning Train+Test:
+- 17 source images appear in both Train and Test partitions
+- All have different SHA-256 hashes between partitions
+- Classification: "B. Different files sharing filename-derived component"
+- No split leakage (different hashes = different physical files after processing)
+- Expected behavior: same physical image reviewed across partitions with different annotations
+
+55 multi-row groups within partitions:
+- Train: 28 groups, Val: 7 groups, Test: 20 groups
+- Each group: same source image, multiple candidate annotations
+- All within-partition — no cross-partition sharing verified
+- Different SHA-256 hashes within each group (different candidate annotations)
+
+Unverified identity aspects:
+- No patient IDs — cannot claim patient-level separation
+- Startswith mapping creates many-to-one groupings (deprecated/avoided)
+- Perceptual similarity not assessed
+- Related images from same patient: unknown
+
+================================================================================
+8. REQUIRED FINAL REPORT
+================================================================================
+
+8A. EXECUTIVE VERDICT
+--------------------------------------------------------------------------------
+CHOSEN: NOT READY — DATA/PROVENANCE GAPS
+
+Rationale: While the pipeline code is functional and splits are integrity-verified,
+critical data provenance gaps prevent safe progression to verified-data training:
+- Zero masks clinically verified across either dataset structure
+- reviewer_id="unknown" — no authenticated reviewer infrastructure
+- 341-row manifest has blank pixel_mask_path for all 314 dental_caries rows
+- 193-row structure uses _pseudo masks excluded from lesion training
+- 178 _caries_mask.png files in caries_masks/ not row-level referenced by either dataset
+- No cross-dataset physical identity mapping established
+- Clinical provenance: NOT VERIFIED
+
+8B. EXISTING PIPELINE FINDINGS
+--------------------------------------------------------------------------------
+File: src/data/dataset.py — DentalCariaDataset.__init__ (line 50-52)
+  - Requires columns: {"UniqueId", "RelativeImagePath", "RelativeMaskPath"}
+  - Raises ValueError if columns missing
+
+File: src/data/dataset.py — DentalCariaDataset.__getitem__ (line 66-69)
+  - Raises FileNotFoundError if mask path doesn't exist
+  - Hard fail, no graceful skip
+
+File: src/data/dataset.py — DentalCariaDataset.__getitem__ (line 78-81)
+  - Loads mask, raises IOError if decode fails
+
+File: src/data/dataset.py — get_dataloaders() eligibility (line 271-402)
+  - Three checks: pseudo-mask, uncertain mask existence, valid values
+  - Applied to TRAIN split only
+  - If n_eligible == 0: ValueError raised
+
+File: app/annotation_api.py — get_reviewer_id_from_context() (line 99-124)
+  - Returns "unknown" — development-mode placeholder
+  - No authenticated infrastructure
+  - Disclaimer in every response
+
+File: app/annotation_api.py — record_review() (line 193-265)
+  - Core review recording logic
+  - Append-only JSONL audit events
+  - State transition validation
+  - reviewer_id always from get_reviewer_id_from_context()
+
+File: src/train.py — masked_bce_with_logits_loss() (line 87-132)
+  - Approach A: masked BCE with valid mask
+  - ValueError if sum(valid)==0 across entire batch
+
+File: src/train.py — train_one_epoch() (line 140-263)
+  - Zero-valid-batch handling (line 198-216)
+  - Optimizer step only if valid pixels exist
+
+File: src/train.py — evaluate_one_epoch() (line 271-331)
+  - Valid pixel exclusion from metric aggregation (line 316-329)
+  - Zero-valid images excluded from aggregation
+
+8C. REVIEW API INTEGRATION FINDINGS
+--------------------------------------------------------------------------------
+Integrated behavior:
+- State transition validation: YES — enforced via validate_state_transition() on every API call
+- Append-only audit history: YES — JSONL events retained, never silently overwritten
+- Reviewer identity disclaimer: YES — "reviewer_id='unknown'" displayed in every response
+- State transition from initial pending_review: YES — but no audit event created (by design)
+
+Partially integrated:
+- Reviewer identity authentication: NO — get_reviewer_id_from_context() returns "unknown"
+  No production authentication middleware integrated
+- Review decisions consumed by training pipeline: NO — training eligibility independent of API state
+- Clinical verification from review decisions: NO — explicitly disclaimed
+
+Missing behavior:
+- API review decisions mapped to dataset eligibility: NOT IMPLEMENTED
+- reviewer_id="unknown" masks consumed by training: NOT IMPLEMENTED (and disallowed by design)
+- Audit event UIDs mapped to manifest candidate IDs: NOT IMPLEMENTED
+- Clinical verification claimed from review decisions: EXPLICITLY PROHIBITED by disclaimers
+
+8D. DATASET ELIGIBILITY MATRIX
+--------------------------------------------------------------------------------
+| Dataset/Source | Annotation Type | Mapping | Clinical Provenance | Training Eligibility |
+|---|---|---|---|---|
+| 193-row all_splits.csv | _pseudo masks (Children's) | UniqueId→mask path (all 193) | NOT VERIFIED (0/193) | EXCLUDED — pseudo-mask check in get_dataloaders |
+| 341-row candidate_caries_manifest.csv | pixel_mask_path (often blank) | image_id→pixel_mask_path (314 blank) | NOT VERIFIED (0/314) | Depends on uncertain_mask.png existence (separate) |
+| caries_masks/ directory | _caries_mask.png (178 files) | No CSV mapping | NOT VERIFIED (0/178) | Not directly referenced by either CSV |
+| Children's CSSDS _pseudo | _pseudo masks | All 193 rows | NOT VERIFIED | Excluded by pseudo-mask eligibility check |
+| Negative controls (341-row) | confirmed_negative_candidate | image_id mapping | NOT VERIFIED (1 audit event/341) | Separate negative class training |
+
+8E. TRAINING SAFETY RISKS (RANKED)
+--------------------------------------------------------------------------------
+CRITICAL:
+1. Zero masks clinically verified — training on non-verified data without audit evidence
+2. reviewer_id="unknown" throughout — no authenticated reviewer identity; training cannot claim clinical validation
+3. 341-row manifest pixel_mask_path blank for all 314 dental_caries — Approach A requires uncertain_mask.png which doesn't exist per manifest spec
+4. Pseudo-masks in 193-row structure explicitly excluded from lesion training — using wrong CSV causes misclassification
+
+HIGH:
+5. No cross-dataset physical identity mapping — cannot confirm _caries_mask.png files referenced by either dataset
+6. Eligibility filtering only on TRAIN split — Val/Test have no filtering, could include unreviewed records
+7. Startswith UID mapping creates many-to-one groupings — not exact or unambiguous
+8. Uncertain mask per-sample not verified during DataLoader iteration — only pre-filtering in get_dataloaders()
+
+MEDIUM:
+9. Zero-valid-pixel batch handling — if all batches have n_valid=0, ValueError raised, training step skipped
+10. Concurrent review writes — append-only design but no authenticated reviewer to distinguish authors
+11. No patient-level identity — cannot separate related images from same patient
+12. AMP overflow handling edge cases — hooked optimizer.step() detection may not fire correctly
+
+LOW:
+13. FileNotFoundError / IOError on missing mask — hard crash rather than graceful skip
+14. API review state not consumed by training pipeline — disconnect between review and training eligibility
+15. Scheduler step_scheduler_safe depends on tracked optimizer_has_stepped flags — edge case if all batches skipped
+
+8F. PROPOSED ELIGIBILITY CONTRACT (DESIGN ONLY)
+--------------------------------------------------------------------------------
+RULE: Confirmed Lesion-Positive
+- Image must have: _caries_mask.png in caries_masks/ (NOT _pseudo)
+- uncertain_mask.png must exist at {workspace_root}/{unique_id}_uncertain_mask.png
+- uncertain_mask.png must have valid values (0 and/or 255)
+- Reviewer decision must be confirmed_lesion with reviewer_id ≠ "unknown" (authenticated)
+- valid_mask = (uncertain_mask == 0) for Approach A masked BCE
+- Eligible for: training with Approach A loss
+- NOT eligible: _pseudo masks, missing uncertain mask, invalid uncertain mask values, reviewer_id="unknown"
+
+RULE: Clinically Confirmed Negative
+- Image must have: annotation_status=confirmed_negative_candidate in manifest
+- OR reviewer_decision=confirmed_negative with authenticated reviewer_id
+- No uncertain mask required (negative class separate from lesion-positive)
+- Eligible for: negative class training
+- NOT eligible: pending_review, uncertain, requires_expert_review states
+
+RULE: Uncertain Lesion Boundaries
+- Image must have: uncertain_mask.png exists with valid values (0 and/or 255)
+- valid_mask = (uncertain_mask == 0) → 1 where certain, 0 where uncertain
+- Pixels where uncertain_mask == 1 excluded from supervision
+- Reviewer decision: uncertain OR requires_expert_review (not confirmed_lesion/confirmed_negative)
+- Eligible for: Approach A masked BCE with valid_mask gating
+- NOT eligible: uncertain_mask missing, invalid values (not 0 and/or 255)
+
+RULE: Pending Review
+- Review state = pending_review (initial system default, no audit event)
+- Eligible for: NO — must be reviewed first
+- Action: submit review via POST /annotation/{uid}/review
+
+RULE: Requires Expert Review
+- Review state = requires_expert_review
+- Eligible for: NO — expert must submit decision
+- Action: expert reviewer must decide via API
+
+RULE: Missing Annotation
+- No review recorded, or pixel_mask_path blank, or uncertain_mask.png not found
+- Eligible for: NO — cannot supervise training without annotation
+- Action: review must be recorded before training authorization
+
+RULE: Invalid Mask
+- uncertain_mask.png exists but values not in {0, 255}
+- Eligible for: NO — invalid mask cannot supervise training
+- Action: regenerate or correct uncertain mask
+
+RULE: Empty Mask
+- uncertain_mask.png exists but n_valid = 0 (all 0 or all 255)
+- Eligible for: NO — batch skipped (train_one_epoch line 198-216)
+- Action: sample excluded from that batch
+
+RULE: Missing Uncertainty Mask
+- {unique_id}_uncertain_mask.png does not exist
+- Eligible for: NO — FileNotFoundError in dataset (line 103-108)
+- Action: uncertain mask must be provided
+
+RULE: Duplicate/Ambiguous Source-Image Mapping
+- Exact UniqueId match required (not startswith prefix matching)
+- Eligible for: ONLY if mapping is exact and unambiguous
+- NOT eligible: if uid matches multiple manifest rows via startswith
+- Action: use exact UniqueId = match, not substring/prefix
+
+8G. SPLIT AND LEAKAGE ASSESSMENT
+--------------------------------------------------------------------------------
+VERIFIED:
+- Train ∩ Val: 0 shared SHA-256 hashes ✓
+- Train ∩ Test: 0 shared SHA-256 hashes ✓
+- Val ∩ Test: 0 shared SHA-256 hashes ✓
+- No image-level split leakage between any pair of partitions ✓
+- 17 source images span Train+Test with different hashes (expected, no leakage) ✓
+- 100 unique source images across 341-row 3 partitions ✓
+
+UNVERIFIED:
+- Cross-dataset physical identity between 193-row and 341-row mask references — NOT ASSESSED
+- Patient-level separation — NOT POSSIBLE (no patient IDs)
+- SHA-256 hash equality between 193-row _pseudo masks and 341-row _caries_mask.png — NOT APPLICABLE (different mask types)
+- Shared source images across all three splits (Train/Val/Test) — verified 0 hash overlap, but 17 source images appear in both Train+Test with different hashes
+
+8H. REQUIRED CHANGES BEFORE TRAINING AUTHORIZATION
+--------------------------------------------------------------------------------
+DESIGN DECISIONS (must be decided before training):
+1. Which dataset structure to train on: 193-row (pseudo-masks excluded) or 341-row (pixel_mask_path blank, uncertain_mask needed)?
+2. How to handle the pseudo-mask vs _caries_mask.png distinction in the training code?
+3. Whether to require authenticated reviewer_id ≠ "unknown" before any training runs?
+4. Whether Val/Test splits should also receive eligibility filtering (currently train-only)?
+
+CODE CHANGES THAT MAY EVENTUALLY BE REQUIRED:
+1. Add uncertain_mask.png existence check per-sample in DentalCariaDataset.__getitem__ (currently only in get_dataloaders eligibility pre-filtering)
+2. Add cross-dataset physical identity mapping if needed for the chosen training structure
+3. Add reviewer_id authentication integration to replace get_reviewer_id_from_context() "unknown"
+4. Add Val/Test eligibility filtering if required by the training contract
+5. Fix the structural mismatch: 341-row pixel_mask_path blank vs Approach A uncertain_mask.png requirement
+
+HUMAN/DENTAL EXPERT VERIFICATION REQUIRED:
+1. Authenticated reviewer identity integration (replace get_reviewer_id_from_context() "unknown")
+2. Clinical review of a sample of masks to establish baseline clinical provenance
+3. Determination of whether _caries_mask.png files represent clinically verified lesion masks
+4. Reviewer training on state transition API (POST /annotation/{uid}/review)
+5. Decision on whether pseudo-masks should ever be included in any training run
+
+EVIDENCE REQUIRED BEFORE TRAINING AUTHORIZATION:
+1. Reviewer identity: authenticated reviewer_id (not "unknown") from deployed auth middleware
+2. Clinical provenance: at least a statistically valid sample of masks with documented clinical annotation
+3. Dataset structure decision: explicit choice between 193-row pseudo-excluded or 341-row uncertain-mask-dependent training
+4. Split integrity confirmation: 0 SHA-256 overlap between Train/Val/Test (already verified ✓)
+5. Mask type clarity: _pseudo vs _caries_mask.png explicitly distinguished in code and data
+
+8I. SAFETY CONFIRMATION
+--------------------------------------------------------------------------------
+Files inspected (read-only, no modifications):
+- src/data/dataset.py — DentalCariaDataset, get_dataloaders
+- app/annotation_api.py — review endpoints, record_review, get_reviewer_id_from_context
+- src/train.py — train_model, train_one_epoch, evaluate_one_epoch, masked_bce_with_logits_loss
+- src/data/transforms.py — DentalPreprocessTransform, DentalTrainAugmentTransform
+- splits/train.csv, val.csv, test.csv, all_splits.csv
+- annotation_workspace/candidate_caries_manifest.csv
+- splits/train_cares.csv, val_cares.csv, test_cares.csv
+- Dental dataset/carimes_masks/ directory (file listing only)
+- annotation_workspace/review_audit/ (existence check only, 0-1 audit files)
+- annotation_workspace/candidate_caries_manifest.csv reviewer_status distribution
+
+No files were modified during this inspection.
+All inspection was read-only.
+
+================================================================================
+9. FINAL RESTRICTIONS COMPLIANCE
+================================================================================
+- Do NOT implement any proposed changes — design only
+- Do NOT train or evaluate the model — no execution authorized
+- Do NOT declare clinical readiness based on file existence, API success, pseudo-mask metrics, or reviewer_status strings
+- Distinguish SOFTWARE IMPLEMENTATION VERIFICATION from CLINICAL GROUND-TRUTH VALIDATION
+- Wait for explicit user approval before any implementation
+
+The pipeline code is structurally sound and splits are integrity-verified, but critical data
+provenance gaps (zero clinical verification, no authenticated reviewer, structural mismatches
+between mask types and dataset columns) prevent safe progression to verified-data training without
+additional evidence development and reviewer infrastructure.

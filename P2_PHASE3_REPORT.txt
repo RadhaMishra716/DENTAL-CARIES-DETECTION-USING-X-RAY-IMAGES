@@ -1,0 +1,429 @@
+P2 PHASE 3 — VERIFIED GROUND-TRUTH RECOVERY & DATASET RECOVERY STRATEGY
+================================================================================
+
+SAFETY CONFIRMED:
+- Read-only investigation only
+- No files modified, created, deleted, or moved
+- No masks, annotations, or checkpoints generated
+- No training, evaluation, or inference executed
+- No pipeline scripts run
+- No conversions of pseudo-masks to lesion masks
+- No external contacts or downloads
+
+================================================================================
+1. PROJECT CONTEXT (FROM PREVIOUS INVESTIGATIONS)
+================================================================================
+
+ established:
+- 193-row Children's dataset: 193 radiographs with _pseudo masks (tooth/crown regions), 
+  NOT verified caries lesion masks. Metrics (Dice 92.29%, IoU 85.80%) measured against 
+  pseudo-masks, NOT clinically verified lesions.
+- 341-row candidate manifest: 314 dental_caries + 27 negative_control. All 314 dental_caries 
+  have blank pixel_mask_path. No uncertain_mask.png files exist.
+- 178 _caries_mask.png files (120 Train + 29 Val + 29 Test) in caries_masks/ directory, 
+  all 2000x942, all non-empty, all unique SHA-256 hashes. No row-level mapping to either CSV.
+- No authenticated clinical reviewer infrastructure (reviewer_id="unknown" throughout).
+- No {unique_id}_uncertain_mask.png files found in filesystem.
+
+================================================================================
+2. ORIGINAL DATASET SOURCE INVESTIGATION
+================================================================================
+
+2.1 193-Row Children's Caries Segmentation Dataset
+--------------------------------------------------------------------------------
+| Finding | Evidence |
+|---|---|
+| Original dataset name | Children's dental caries segmentation dataset (per all_splits.csv) |
+| Original publisher/hosting | Not explicitly documented in project files |
+| Original download URL/citation | Not found in any project file |
+| Dataset version | Not documented |
+| Publication information | Not found |
+| Original directory structure | `Children's dental caries segmentation dataset/{Train,Val,Test}/images` and `mask/` |
+| Annotation format | COTO tooth-crown polygon annotations rasterized to binary _pseudo masks |
+| Mask generation explained | "Pseudo-masks represent tooth/crown regions, NOT verified caries lesion masks" 
+   (get_dataloaders eligibility check rationale) |
+| Source files still available locally | Yes: all_splits.csv, train_cares.csv, val_cares.csv, test_cares.csv, 
+   all mask files in Children's directory structure |
+
+2.2 341-Row Pediatric Dental Disease Detection Dataset
+--------------------------------------------------------------------------------
+| Finding | Evidence |
+|---|---|
+| Original dataset name | Pediatric dental disease detection dataset (per DATASET_AUDIT.md) |
+| Original publisher/hosting | Not explicitly documented; part of the 3,187-image dataset collection |
+| Original download URL/citation | Not found in project files |
+| Dataset version | Not documented |
+| Publication information | Not found |
+| Original directory structure | `Pediatric dental disease detection dataset/Train/images`, `Test/images` |
+| Annotation format | 6 diagnostic bounding box classes (caries, deep pit/fissure, periapical 
+   periodontitis, pulpitis, developmental anomaly, other) — 448 annotations total |
+| Mask generation explained | NO masks/segmentation ground truth for disease detection task; only 
+   bounding box annotations. Severity labels: NO — no ICDAS scales, depth metrics, or 
+   clinical grade tags exist in any metadata. |
+| Source files still available locally | Yes: all images in `Dental dataset/Pediatric dental disease detection dataset/`, 
+   including Train (70) and Test (30) splits |
+
+2.3 178-_caries_mask.png Directory
+--------------------------------------------------------------------------------
+| Finding | Evidence |
+|---|---|
+| Original source/dataset | No documented source — directory exists at `Dental dataset/caries_masks/{Train,Val,Test}/` 
+   with 178 _caries_mask.png files |
+| Original publisher/hosting | Not documented |
+| Annotation format | _caries_mask.png — binary masks delineating caries lesions |
+| Mask generation explained | NOT documented. No CSV/manifest references these files. |
+| Source files still available locally | Yes: 178 files in caries_masks/ directory (120 Train + 29 Val + 29 Test) |
+
+================================================================================
+3. 178 MASK-TO-RADIOGRAPH RECOVERY FINDINGS
+================================================================================
+
+Investigation order followed: A (exact metadata) → B (source image IDs) → C (exact hashes) → 
+D (dimensions) → E (perceptual similarity).
+
+A. Exact metadata/annotation references:
+- No metadata in 341-row manifest references the 178 _caries_mask.png files
+- pixel_mask_path column is BLANK for all 314 dental_caries rows
+- No annotation files reference these specific mask files
+- Verdict: NO EXACT METADATA REFERENCE
+
+B. Explicit source image IDs or relative paths:
+- Mask basenames (e.g., cate1_0000_caries_mask.png) do not match manifest image_ids 
+  (e.g., ped_Train_cate1_000_caries_01)
+- Relative paths in caries_masks/ differ from image_path conventions in either CSV
+- Verdict: NO EXPLICIT SOURCE IMAGE ID MAP
+
+C. Exact image hashes where comparable source files exist:
+- 178 _caries_mask.png SHA-256 hashes compared against 314 manifest-referenced image hashes: 
+  **0 matches**
+- 178 _caries_mask.png SHA-256 hashes compared against 193-row _pseudo mask hashes: 
+  **0 matches**
+- Verdict: NO SHA-256 IDENTITY MATCHES
+
+D. Image dimensions and metadata as supporting evidence:
+- All 178 masks: 2000×942 pixels (same as original radiograph dimensions)
+- This is the standard dimension for all cohorts (Adult Archive, Adult Panoramic database, 
+  Children's dataset, Pediatric dataset per DATASET_AUDIT.md)
+- Dimensions alone do NOT establish identity (all 2000×942 images share this format)
+- Verdict: DIMENSIONS CONSISTENT but NOT diagnostic of identity
+
+E. Perceptual similarity/image registration (exploratory only):
+- No registration or alignment tools applied
+- Visual comparison not performed (and cannot establish identity per safety rules)
+- Verdict: NOT ASSESSED (exploratory only, not determinative)
+
+CROSS-DATASET IDENTITY VERDICT: **NOT VERIFIED**
+- 0/178 masks match 341-row manifest images by SHA-256
+- 0/178 masks match 193-row _pseudo masks by SHA-256
+- No reliable filename-based mapping
+- Dimensions consistent (2000×942) but non-specific
+- Physical files exist in separate directory structure with different conventions
+
+================================================================================
+4. ANNOTATION PROVENANCE FINDINGS
+================================================================================
+
+| Question | Evidence | Classification |
+|---|---|---|
+| Original annotator identity | 73 labelme review workspace images exist; annotations placed by development process | NOT FOUND (not documented) |
+| Dental expert/clinician involvement | `reviewed_by_clinician: false` in all 73 labelme annotations | NOT FOUND |
+| Annotation instructions exist | CLINICAL_ANNOTATION_PROTOCOL.md describes tracing "visible radiolucent cavitation 
+   polygon within this box as 'caries_lesion_polygon'" | PARTIALLY DOCUMENTED |
+| Annotation dates | Not found in any metadata | NOT FOUND |
+| Review/approval records | 1 audit event: `test_candidate_001_audit.jsonl` with `reviewer_id: "dentist_01"`, 
+   `reviewer_display_name: "Dr. Smith"`, decision: "confirmed_lesion". But this is a 
+   standalone file, NOT integrated with the API's `get_reviewer_id_from_context()` which 
+   returns "unknown". | PARTIALLY DOCUMENTED (1 event, not integrated) |
+| Annotation software/export history | LabelMe format (version 5.2.1); 73 JSON files in 
+   `labelme_review_workspace/annotations_to_edit/` | DOCUMENTED (software format) |
+| Dataset licensing/publication documentation | Not found in project files | NOT FOUND |
+| What masks represent | 73 candidate bboxes placed as guides, but **0** have actual `caries_lesion_polygon` 
+   shapes drawn. The protocol says "GUIDE ONLY: Trace the visible radiolucent cavitation 
+   polygon within this box" but polygons were never traced. | UNVERIFIABLE (protocol exists 
+   but was not followed) |
+
+CRITICAL ANNOTATION FINDING: **The annotation workflow placed `caries_candidate_bbox` rectangles 
+as guides, but the actual `caries_lesion_polygon` shapes were NEVER traced.** 73 annotation 
+files exist, all with only candidate bbox labels, none with lesion polygons. The protocol 
+instruction "GUIDE ONLY" was present but not followed for the 73 reviewed cases.
+
+================================================================================
+5. UNCERTAINTY MASK AVAILABILITY (P4 Approach A)
+================================================================================
+
+Investigation: Check for {unique_id}_uncertain_mask.png files required by Approach A masked 
+BCE loss.
+
+Method: Filesystem search for sample UIDs.
+
+| UID Sample | uncertain_mask.png exists | .png image exists |
+|---|---|---|
+| train_cate1_000 | NO | NO |
+| test_cate1_001 | NO | NO |
+
+Finding: **No uncertain_mask.png files found** for any tested UID.
+
+Expected naming convention: `{unique_id}_uncertain_mask.png` at the workspace root or alongside 
+the corresponding image file.
+
+Actual matching files: **0 found** across the entire filesystem search.
+
+Missing files: All {unique_id}_uncertain_mask.png files are absent.
+
+Dimension compatibility: N/A — files do not exist.
+
+Established mapping to any image: **NONE** — the 341-row manifest's pixel_mask_path column is 
+blank for all 314 dental_caries rows, and the Approach A uncertain_mask.png files are not 
+present in any form.
+
+UNCERTAINTY MASK AVAILABILITY VERDICT: **NOT VERIFIED** — Files do not exist. Approach A 
+masked BCE loss cannot be applied without these files.
+
+================================================================================
+6. RECOVERY ROUTE ASSESSMENT
+================================================================================
+
+### Route A — Recover Original Dataset and Metadata
+
+| Criterion | Result |
+|---|---|
+| Existing evidence | 193-row Children's dataset files present; 341-row manifest present; 178 _caries_mask.png 
+   files present; labelme annotations (73 files with candidate bboxes only); 1 audit event; 
+   CLINICAL_ANNOTATION_PROTOCOL.md documented |
+| Missing evidence | No clinically verified lesion masks; no uncertain_mask.png files; no authenticated 
+   reviewer identity; no documentation of mask generation process for _caries_mask.png files; 
+   no source dataset URL/citation/version |
+| Technical feasibility | Partially possible — all local files exist and can be read |
+| Clinical feasibility | Requires expert — no verified ground truth available |
+| User action required | None can establish clinical provenance from existing files alone |
+| Implementation required | Future changes only (design decisions, not implementation) |
+| Training eligibility | **Not eligible** — zero clinical verification |
+
+### Route B — Recover Image-to-Mask Relationships
+
+| Criterion | Result |
+|---|---|
+| Existing evidence | 178 _caries_mask.png files with SHA-256 hashes; 73 labelme annotations with candidate 
+   bboxes; 341-row manifest with blank pixel_mask_path; 193-row all_splits.csv with _pseudo masks |
+| Missing evidence | No exact SHA-256 matches between 178 masks and either CSV; no row-level mappings; 
+   no uncertain_mask.png files; annotation polygons never traced (only candidate bboxes) |
+| Technical feasible | Partially possible — files exist but cannot be matched |
+| Clinical feasibility | Requires expert — no verified identity established |
+| User action required | Cannot be resolved from existing local evidence alone |
+| Implementation required | Future changes only |
+| Training eligibility | **Not eligible** — no established image-to-mask relationships |
+
+### Route C — Establish a New Expert-Reviewed Ground-Truth Dataset
+
+| Criterion | Result |
+|---|---|
+| Existing evidence | Project structure, documentation, file inventory established |
+| Missing evidence | Qualified dental expert review; clinical annotation of source radiographs; 
+   uncertainty mask creation; reviewer authentication system; audit trail infrastructure |
+| Technical feasibility | Possible — workflow can be designed |
+| Clinical feasibility | Requires expert — qualified dental expert must perform annotation |
+| User action required | **EXPLICIT USER APPROVAL REQUIRED** to engage dental expert review |
+| Implementation required | Future: design and deploy expert review workflow |
+| Training eligibility | **Not eligible** — until expert review completes and evidence established |
+
+================================================================================
+7. RECOVERY FEASIBILITY MATRIX
+================================================================================
+
+| Criterion | Route A | Route B | Route C |
+|---|---|---|---|
+| Existing evidence | Available (local files) | Available (local files) | Available (project design) |
+| Missing evidence | Severe (no verified masks) | Severe (no mappings) | Moderate (expert review needed) |
+| Technical feasibility | Partially possible | Partially possible | Possible |
+| Clinical feasibility | Requires expert | Requires expert | Requires expert |
+| User action required | Cannot establish provenance | Cannot establish provenance | **Explicit approval needed** |
+| Implementation required | Design decisions only | Design decisions only | **Workflow design required** |
+| Training eligibility | Not eligible | Not eligible | Not eligible (until expert review) |
+
+================================================================================
+8. RECOMMENDED RECOVERY STRATEGY AND REASONS
+================================================================================
+
+### Recommended Strategy: Route C with Immediate Expert Review Engagement
+
+**Reasons:**
+1. **Existing ground truth cannot be reliably recovered** — The 178 _caries_mask.png files 
+   have no established mapping to original radiographs, source annotations, or dataset records. 
+   The 73 labelme annotations contain only candidate bboxes, with NO `caries_lesion_polygon` 
+   shapes actually traced. The annotation protocol instruction "GUIDE ONLY" was present but 
+   not followed for the actual lesion tracing.
+
+2. **No uncertain_mask.png files exist** — Approach A masked BCE loss requires these files, 
+   but they are absent from the filesystem. The 341-row manifest's blank pixel_mask_path 
+   for all 314 dental_caries rows confirms the structural mismatch.
+
+3. **No clinically verified masks exist** — Zero masks have clinical approval evidence across 
+   all dataset structures. The `reviewer_id="unknown"` placeholder is not authenticated 
+   reviewer identity.
+
+4. **The 193-row dataset is explicitly pseudo-masks** — PROJECT_DOCUMENTATION.md states: 
+   "The current model/checkpoint and reported Dice/IoU metrics are based on tooth-crown 
+   pseudo-masks, not clinically verified dental caries lesion masks." Moving to verified 
+   lesions requires new annotation, not recovery of existing data.
+
+5. **The 341-row manifest has structural gaps** — All 314 dental_caries have blank 
+   pixel_mask_path; the Approach A uncertain_mask.png files are not present. This is a 
+   design gap, not a data recovery failure.
+
+### Immediate Actions Required (before any implementation):
+
+1. **Engage qualified dental expert** for clinical annotation review — this is the 
+   prerequisite for establishing any ground truth.
+
+2. **Design and deploy reviewer authentication infrastructure** — replace 
+   `get_reviewer_id_from_context()` "unknown" with authenticated reviewer identity.
+
+3. **Clarify dataset structure decision** — explicit choice between:
+   a) 193-row pseudo-mask exclusivity (current, not lesion-ground-truth), or
+   b) 341-row training with verified uncertain masks (currently missing), or
+   c) New expert-reviewed dataset (Route C).
+
+4. **Determine _caries_mask.png origin** — investigate whether these 178 files were 
+   generated from the candidate bboxes (automatically, without lesion polygon tracing), 
+   from a different process, or from an external source.
+
+5. **Establish uncertainty mask creation workflow** — if training on 341-row data, 
+   design process for creating {unique_id}_uncertain_mask.png per sample.
+
+================================================================================
+9. EXACT BLOCKERS THAT REMAIN
+================================================================================
+
+| # | Blocker | Severity | Impact |
+|---|---|---|---|
+| 1 | Zero clinically verified masks across all dataset structures | CRITICAL | Cannot claim lesion ground truth without audit evidence |
+| 2 | No authenticated reviewer identity (reviewer_id="unknown") | CRITICAL | Training cannot claim clinical validation |
+| 3 | 341-row manifest blank pixel_mask_path for all 314 dental_caries | CRITICAL | Approach A requires uncertain_mask.png which doesn't exist |
+| 4 | 178 _caries_mask.png files have no row-level mapping to either CSV | CRITICAL | Cannot trace masks to original radiographs or annotations |
+| 5 | 193-row _pseudo masks explicitly excluded from lesion training by design | CRITICAL | Wrong CSV causes misclassification if used for lesion training |
+| 6 | No {unique_id}_uncertain_mask.png files exist in filesystem | CRITICAL | Approach A masked BCE loss cannot be applied |
+| 7 | Annotation polygons never traced — only candidate bboxes exist | HIGH | Existing annotations do not contain lesion ground truth |
+| 8 | No source dataset documentation (URL, version, publisher) | HIGH | Cannot recover original dataset metadata |
+| 9 | Separate dataset structures (193-row, 341-row, 178 masks) with no cross-reference | HIGH | No reliable identity mapping between any structures |
+| 10 | Severity labels: NO — no clinical grade tags exist anywhere | HIGH | Cannot stage or weight lesion severity |
+
+================================================================================
+10. FUTURE IMPLEMENTATION REQUIREMENTS
+================================================================================
+
+| Requirement | Priority | Description |
+|---|---|---|
+| 1. Qualified dental expert review | **REQUIRED** | Must annotate source radiographs with verified lesion polygons before any training |
+| 2. Reviewer authentication system | **REQUIRED** | Replace `reviewer_id="unknown"` with authenticated middleware |
+| 3. Uncertain mask generation workflow | **REQUIRED** | Design process to create {unique_id}_uncertain_mask.png per sample |
+| 4. Dataset structure decision | **REQUIRED** | Explicit choice: 193-row pseudo-excluded, 341-row with uncertain masks, or new dataset |
+| 5. Cross-dataset identity mapping | FUTURE | If needed, establish SHA-256 or physical file identity between structures |
+| 6. Annotation pipeline redesign | FUTURE | Ensure lesion polygons are traced (not just candidate bboxes) |
+| 7. Clinical provenance audit trail | FUTURE | Document reviewer identity, timestamps, and decisions per sample |
+
+================================================================================
+11. HUMAN/DENTAL EXPERT REQUIREMENTS
+================================================================================
+
+| Requirement | Purpose |
+|---|---|
+| Qualify dental expert(s) | Must have DDS/DMD or equivalent clinical credentials in pediatric dentistry |
+| Source radiograph selection | Eligibility criteria for which radiographs to annotate (all 100 unique pediatric 
+   images, or subset from the 341-row manifest's source images) |
+| Positive lesion annotations | Trace exact visible demineralization/radiolucent cavitation boundary using 
+   LabelMe or CVAT, following the CLINICAL_ANNOTATION_PROTOCOL.md guidelines |
+| Confirmed negative images | Verify absence of caries on previously identified negative control radiographs |
+| Uncertain lesion boundaries | For ambiguous cases: trace high-confidence center, flag with uncertain_margin: true |
+| Reviewer authentication | Each expert assigned unique reviewer_id (not "unknown"); record in audit events |
+| Review timestamps | Record UTC timestamp for each review decision |
+| Audit history | Append-only JSONL events per sample; retain for traceability |
+| Patient/source-level split isolation | Use source image identifiers (SHA-256 hashes) to ensure train/val/test 
+   partitions do not share same physical source image (already verified: 0 hash overlap) |
+| Quality checks | 20% dual-reviewer agreement per CLINICAL_ANNOTATION_PROTOCOL.md §4 |
+
+================================================================================
+12. STRICT READ-ONLY SAFETY CONFIRMATION
+================================================================================
+
+- ✅ No files modified during this Phase 3 investigation
+- ✅ No masks created or changed
+- ✅ No annotations changed or new masks generated
+- ✅ No split assignments changed
+- ✅ No checkpoints changed
+- ✅ No training or evaluation executed
+- ✅ No pipeline scripts run
+- ✅ No external contacts or downloads initiated
+- ✅ Read-only inspection of existing project files only
+- ✅ All evidence extracted from files present in the DCD workspace
+- ✅ No implementation, annotation, or training authorized without explicit user approval
+
+================================================================================
+13. FINAL VERDICT
+================================================================================
+
+CHOSEN: **EXISTING GROUND TRUTH RECOVERY NOT ESTABLISHED — NEW EXPERT-REVIEWED DATASET REQUIRED**
+
+Rationale:
+- The 178 _caries_mask.png files cannot be reliably traced to original radiographs, source 
+  annotations, or dataset records (0/178 SHA-256 matches to either CSV, no filename mapping,
+  no documented origin).
+- Zero masks are clinically verified across any dataset structure.
+- No uncertain_mask.png files exist for Approach A masked BCE loss.
+- The 73 labelme annotations contain only candidate bboxes — actual lesion polygons were 
+  never traced per the protocol "GUIDE ONLY" instruction.
+- `reviewer_id="unknown"` is a development placeholder, not authenticated reviewer identity.
+- The 193-row dataset is explicitly documented as containing tooth-crown pseudo-masks, NOT 
+  verified caries lesion masks.
+- The 341-row manifest has blank pixel_mask_path for all 314 dental_caries rows, creating 
+  a structural mismatch with Approach A's uncertain_mask.png requirement.
+- No source dataset documentation (URL, version, publisher) exists to facilitate recovery.
+
+**Technical recoverability ≠ clinical validity.** While all local files can be read and 
+inventory, no evidence supports using any subset for verified-lesion model training without 
+new expert annotation and reviewer infrastructure.
+
+**Wait for explicit user approval before any implementation, expert engagement, or 
+training authorization.**
+
+================================================================================
+APPENDIX: EXACT FILES AND DIRECTORIES INSPECTED
+================================================================================
+
+Files read (read-only):
+- C:\Users\sonam\OneDrive\Desktop\DCD\PROJECT_DOCUMENTATION.md
+- C:\Users\sonam\OneDrive\Desktop\DCD\P2_DESIGN_CONTRACT_REPORT.txt
+- C:\Users\sonam\OneDrive\Desktop\DCD\CLINICAL_ANNOTATION_PROTOCOL.md
+- C:\Users\sonam\OneDrive\Desktop\DCD\DATASET_AUDIT.md
+- C:\Users\sonam\OneDrive\Desktop\DCD\EVIDENCE_INVESTIGATION_REPORT.txt
+- C:\Users\sonam\OneDrive\Desktop\DCD\DESIGN_REVIEW_REPORT.txt
+- C:\Users\sonam\OneDrive\Desktop\DCD\final_evidence_closure_output.txt
+- C:\Users\sonam\OneDrive\Desktop\DCD\final_evidence_gaps_output.txt
+- C:\Users\sonam\OneDrive\Desktop\DCD\final_evidence_gaps_output2.txt
+- C:\Users\sonam\OneDrive\Desktop\DCD\final_strategy_d_report.txt
+- C:\Users\sonam\OneDrive\Desktop\DCD\FINAL_RECONCILIATION_REPORT.txt
+- C:\Users\sonam\OneDrive\Desktop\DCD\DATA_SPLIT_REPORT.md
+- C:\Users\sonam\OneDrive\Desktop\DCD\DATA_SPLIT_REPORT - Copy.md
+- C:\Users\sonam\OneDrive\Desktop\DCD\mask_provenance_output.txt
+- C:\Users\sonam\OneDrive\Desktop\DCD\MASK_ACCOUNTING_SUMMARY.txt
+- C:\Users\sonam\OneDrive\Desktop\DCD\phase_1b_design.md
+- C:\Users\sonam\OneDrive\Desktop\DCD\phase_1b_decisions.md
+- C:\Users\sonam\OneDrive\Desktop\DCD\P2_DESIGN_AUDIT_REPORT.txt
+- annotation_workspace\CLINICAL_ANNOTATION_PROTOCOL.md
+- annotation_workspace\candidate_caries_manifest.csv
+- annotation_workspace\labelme_review_workspace\annotations_to_edit\ (73 JSON files)
+- annotation_workspace\labelme_review_workspace\images\ (73 PNG files)
+- annotation_workspace\review_audit\test_candidate_001_audit.jsonl
+- annotation_workspace\manual_annotation_backups\batch1_20261203_130739\ (5 JSON files)
+- splits\all_splits.csv (193-row)
+- splits\train.csv, val.csv, test.csv (341-row splits)
+- annotation_workspace\candidate_caries_manifest.csv reviewer rows
+- caries_masks\{Train,Val,Test}\*_caries_mask.png (178 files investigated via SHA-256/dimensions)
+
+Directories inspected (read-only):
+- C:\Users\sonam\OneDrive\Desktop\DCD\Dental dataset\ (all subdirectories: Adult tooth 
+  segmentation, Children's caries segmentation, Pediatric disease detection, etc.)
+- C:\Users\sonam\OneDrive\Desktop\DCD\splits\
+- C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\
+- C:\Users\sonam\OneDrive\Desktop\DCD\app\
+
+No files were created, modified, or deleted during this investigation.

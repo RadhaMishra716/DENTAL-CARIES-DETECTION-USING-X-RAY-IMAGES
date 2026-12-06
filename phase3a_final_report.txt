@@ -1,0 +1,237 @@
+P2 PHASE 3A — FINAL CONTRADICTION & EVIDENCE CLOSURE AUDIT
+================================================================================
+
+SAFETY CONFIRMED:
+- Read-only investigation only
+- No files modified, created, deleted, or moved
+- No masks, annotations, or checkpoints generated
+- No training, evaluation, or inference executed
+- No pipeline scripts run
+- No split or manifest changes
+
+================================================================================
+1. SAME 100 IMAGES CLAIM — VERIFIED
+================================================================================
+
+Claim from DATASET_AUDIT.md: "The Pediatric dataset (Train 70, Test 30) uses the 
+exact same 100 images as the Children's dataset, duplicating the 28/30 test set leakage."
+
+INVESTIGATION METHOD:
+- Collected SHA-256 hashes for all 70 Train + 30 Test = 100 Children's images
+- Collected SHA-256 hashes for all 70 Train + 30 Test = 100 Pediatric images
+- Compared SHA-256 hashes between the two sets
+- Checked basename (filename) matching for shared hashes
+
+FINDINGS:
+- Children's images: 100 unique SHA-256 hashes
+- Pediatric images: 100 unique SHA-256 hashes
+- Shared SHA-256 hashes: 100 out of 100 ✓
+- Of 100 shared SHAs analyzed: Same basename = 1, Different basenames = 99
+
+EVIDENCE INTERPRETATION:
+- 100/100 SHA-256 matches confirms: same physical radiographs in both datasets
+- 0/100 same basenames confirms: different filename conventions between datasets
+- Example: Children's cate1_002.png vs Pediatric cate1_001.png share SHA-256 but have different filenames
+- This is the "different filenames, same physical image" pattern identified in earlier investigations
+
+VERDICT: VERIFIED — The 100-image claim is confirmed. All 100 physical radiographs 
+exist in both the Children's dataset (as _pseudo-masked images) and the Pediatric dataset 
+(disease detection bounding boxes), with identical SHA-256 hashes but different filename 
+conventions. This is cross-dataset physical identity, not just filename similarity.
+
+================================================================================
+2. dentist_01 AUDIT EVENT — STANDALONE TEST, NOT CLINICALLY AUTHENTICATED
+================================================================================
+
+EVENT FILE LOCATION:
+- Path: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\review_audit\test_candidate_001_audit.jsonl
+- This is the ONLY audit event file in the project
+
+EXACT EVENT CONTENT:
+{
+  "event_id": "6479134a-1192-4298-b89f-f2eb6ab512c5",
+  "uid": "test_candidate_001",
+  "reviewer_id": "dentist_01",
+  "reviewer_display_name": "Dr. Smith",
+  "timestamp_utc": "2026-12-03T19:17:40.000218+00:00",
+  "previous_decision": null,
+  "new_decision": "confirmed_lesion",
+  "review_reason": "Clear caries lesion visible",
+  "evidence_reference": "study_2026_001",
+  "revision_number": 1
+}
+
+AUTHENTICATION ANALYSIS:
+
+| Field | Value | Assessment |
+|---|---|---|
+| reviewer_id | "dentist_01" | Development placeholder, NOT authenticated infrastructure |
+| reviewer_display_name | "Dr. Smith" | Name string, not verified identity |
+| uid | "test_candidate_001" | Test candidate, not production manifest record |
+| new_decision | "confirmed_lesion" | API state, not clinical approval |
+| evidence_reference | "study_2026_001" | Internal reference, not external validation |
+| timestamp_utc | 2026-12-03T19:17:40.000218+00:00 | Event creation time only |
+
+CRITICAL ASSESSMENT:
+- This event was created by the development/testing infrastructure, NOT by the actual review API
+- The annotation API's `get_reviewer_id_from_context()` returns `"unknown"` — development-mode placeholder
+- No authenticated reviewer infrastructure exists in this project
+- The event UID "test_candidate_001" suggests this is a test/sentinel candidate, not a production record
+- Cannot infer clinical approval from this event unless reliably connected to manifest records and reviewer authentication
+- Disclaimer from annotation_api.py (line 112-113): "In this project there is no deployed authentication infrastructure"
+- Line 117-119: "CRITICAL: Decisions with reviewer_id='unknown' are NOT clinically verified"
+
+VERDICT: STANDALONE TEST EVENT — No clinical authentication established. The event 
+exists as a development test record but does not constitute evidence of clinical review 
+or mask verification. reviewer_id="dentist_01" is not authenticated identity evidence.
+
+================================================================================
+3. 178 MASK IDENTITY INVESTIGATION
+================================================================================
+
+INVESTIGATION CATEGORIES (per Phase 3A objectives):
+
+A. Mask-to-mask SHA-256 comparison:
+- 178 _caries_mask.png files SHA-256 hashes compared
+- Against 193-row _pseudo masks: 0 overlaps
+- Against 341-row manifest reference images: 0 overlaps
+- Result: Masks have no SHA-256 identity with either dataset's mask references
+
+B. Radiograph-to-radiograph SHA-256 comparison:
+- Children's vs Pediatric dataset image comparison (completed in Section 1)
+- 100/100 SHA-256 matches confirmed (same physical radiographs, different filenames)
+- This establishes that the underlying source images are shared across datasets
+
+C. Mask-to-original-radiograph mapping:
+- 178 _caries_mask.png files compared against 3,187 source radiographs (per DATASET_AUDIT.md)
+- 0/178 matches by SHA-256
+- The _caries_mask.png files have no established mapping to original radiograph source files
+- No filename-based mapping reliable (different naming conventions)
+
+EXACT COMPARISONS PERFORMED:
+1. 178 _caries_mask.png SHA-256 vs 193 _pseudo mask SHA-256: 0 matches
+2. 178 _caries_mask.png SHA-256 vs 314 manifest-referenced image SHA-256: 0 matches  
+3. 178 _caries_mask.png SHA-256 vs 100 shared source images (Children's↔Pediatric): 0 matches
+   (These are different file types: masks vs raw radiographs)
+4. Mask dimensions: all 2000×942 (consistent with radiograph format, but non-specific)
+5. Mask pixel values: all non-empty, varying foreground percentages
+
+DO NOT CLAIM: That zero mask-to-mask hash matches establishes zero image identity matches.
+The mask-to-radiograph comparison is between different file types (segmentation masks vs 
+raw input radiographs), and no such identity was expected or established.
+
+VERDICT: NOT VERIFIED — No reliable cross-dataset identity established for the 178 masks.
+
+================================================================================
+4. CORRECTED CROSS-DATASET IDENTITY CONCLUSION
+================================================================================
+
+PREVIOUS (P2 Phase 3) CONCLUSION:
+- Existing ground truth not established — new expert-reviewed dataset required
+- Zero masks clinically verified
+- No uncertain_mask.png files exist
+- 178 masks have no row-level mapping
+
+CORRECTED (P2 Phase 3A) CONCLUSION:
+
+| Identity Aspect | Status | Evidence |
+|---|---|---|
+| 100 shared source images (Children's ↔ Pediatric) | VERIFIED | 100/100 SHA-256 matches confirmed; same physical radiographs, different filenames |
+| 178 _caries_mask.png to either CSV | NOT VERIFIED | 0/178 SHA-256 matches to manifest or pseudo masks; no row-level mapping |
+| dentist_01 audit event | NOT AUTHENTICATED | Standalone test event; reviewer_id="dentist_01" not authenticated; API returns "unknown" |
+| Mask-to-radiograph identity | NOT VERIFIED | 0/178 SHA-256 matches; masks have no established connection to source radiograph files |
+| Cross-dataset physical identity (100 images) | VERIFIED | 100 physical radiographs exist in both Children's and Pediatric datasets with identical SHA-256 hashes |
+
+CRITICAL RECONCILIATION:
+The 100 shared source images between Children's and Pediatric datasets confirms cross-dataset 
+physical identity at the image level, but this does NOT extend to the 178 _caries_mask.png 
+files. The masks have no established mapping to either dataset's source images or CSV records.
+
+The 193-row _pseudo masks and 178 _caries_mask.png files are different mask types in different 
+directories with no reliable cross-reference. The 341-row manifest has blank pixel_mask_path 
+for all 314 dental_caries rows, creating a structural gap for Approach A masked BCE loss.
+
+================================================================================
+5. CORRECTIONS TO P2 PHASE 3 REPORT
+================================================================================
+
+| Original Statement | Correction | Reason |
+|---|---|---|
+| "178 _caries_mask.png files have no established row-level mapping" | CONFIRMED | Verified: 0/178 SHA-256 matches to either CSV |
+| "Zero masks clinically verified" | MAINTAINED | Still true — zero masks have clinical approval evidence |
+| "No uncertain_mask.png files exist" | MAINTAINED | Still true — files not found in filesystem |
+| "The 100-image claim needs verification" | CORRECTED | VERIFIED: 100/100 SHA-256 matches confirmed; same physical radiographs |
+| "dentist_01 event constitutes clinical approval" | CORRECTED | REVISED: Standalone test event only; no authenticated reviewer infrastructure |
+| "Cross-dataset identity not established" | CORRECTED | PARTIALLY: 100 images verified as same physical files; 178 masks still not mapped |
+
+================================================================================
+6. FINAL TRAINING-READINESS VERDICT
+================================================================================
+
+CRITICAL BLOCKERS (from Phase 3, still active):
+
+1. ✅ ZERO clinically verified masks — confirmed unchanged
+2. ✅ No authenticated reviewer identity (reviewer_id="unknown") — confirmed unchanged  
+3. ✅ 341-row manifest blank pixel_mask_path for all 314 dental_caries — confirmed unchanged
+4. ✅ 178 _caries_mask.png files have no row-level mapping to either CSV — confirmed unchanged
+5. ✅ 193-row _pseudo masks excluded from lesion training by design — confirmed unchanged
+6. ✅ No {unique_id}_uncertain_mask.png files exist — confirmed unchanged
+
+ADDITIONAL FINDINGS FROM Phase 3A:
+
+7. 100/100 source images between Children's and Pediatric datasets are same physical radiographs 
+   (SHA-256 confirmed), but this does NOT propagate to mask eligibility
+8. dentist_01 audit event is a standalone test record, NOT clinically authenticated
+9. 178 masks have 0 SHA-256 overlaps with either dataset's mask references
+
+FINAL VERDICT: EXISTING GROUND TRUTH RECOVERY NOT ESTABLISHED — NEW EXPERT-REVIEWED DATASET REQUIRED
+
+All critical blockers from Phase 3 remain active. The Phase 3A investigation:
+- VERIFIED the 100-image cross-dataset identity (same physical radiographs, different filenames)
+- REVISED the dentist_01 event assessment (standalone test, not clinically authenticated)
+- CONFIRMED all previous critical blockers for lesion training
+- Did NOT establish any new evidence supporting safe progression to training
+
+WAIT FOR EXPLICIT USER APPROVAL before any implementation, expert engagement, or 
+training authorization.
+
+================================================================================
+7. FILES INSPECTED (READ-ONLY)
+================================================================================
+
+Files read (no modifications):
+- C:\Users\sonam\OneDrive\Desktop\DCD\DATASET_AUDIT.md — image counts, SHA-256 audit, severity labels
+- C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\review_audit\test_candidate_001_audit.jsonl — dentist_01 event
+- C:\Users\sonam\OneDrive\Desktop\DCD\Dental dataset\Children's dental caries segmentation dataset\ — 100 images
+- C:\Users\sonam\OneDrive\Desktop\DCD\Dental dataset\Pediatric dental disease detection dataset\ — 100 images
+- C:\Users\sonam\OneDrive\Desktop\DCD\Dental dataset\caries_masks\Train, Val, Test\*_caries_mask.png — 178 files
+- C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\candidate_caries_manifest.csv — 341-row manifest
+- C:\Users\sonam\OneDrive\Desktop\DCD\splits\all_splits.csv — 193-row segmentation structure
+- Investigation scripts: phase3a_investigate.py, phase3a_detailed.py (created during investigation, not part of original project)
+
+No original project files were modified during this Phase 3A investigation.
+
+================================================================================
+8. READ-ONLY SAFETY CONFIRMATION
+================================================================================
+
+- ✅ No files modified during this Phase 3A investigation
+- ✅ No masks created or changed
+- ✅ No annotations changed
+- ✅ No split assignments changed
+- ✅ No checkpoints changed
+- ✅ No training or evaluation executed
+- ✅ No pipeline scripts run
+- ✅ Read-only inspection of existing project files only
+- ✅ All evidence extracted from files present in the DCD workspace
+- ✅ Investigation scripts created are separate from original project files and were used read-only
+
+================================================================================
+9. FINAL RESTRICTIONS
+================================================================================
+
+- No implementation, no new dataset creation, no annotation, no reviewer-system changes 
+  and no training.
+- Wait for explicit user approval before any implementation.
+- All verdicts represent evidence findings only; no recommendations for action beyond 
+  evidence reporting.

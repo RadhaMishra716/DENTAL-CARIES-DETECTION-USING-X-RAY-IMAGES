@@ -1,0 +1,97 @@
+Total manifest rows: 341
+Unique full image_id values: 341
+Unique manifest image_path values: 100
+Unique resolved physical image file paths: 72
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate2_002.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate1_012.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate3_003.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate4_009.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate5_012.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate2_014.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate1_001.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate4_008.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate3_013.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate1_007.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate4_004.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate5_002.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate5_004.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate1_014.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate1_003.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate1_010.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate3_009.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate3_007.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate5_005.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate4_007.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate2_008.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate4_003.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate4_012.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate2_006.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate5_013.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate1_000.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate5_001.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate3_010.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate3_006.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate4_010.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate1_011.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate4_001.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate5_003.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate2_005.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate1_008.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate1_013.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate5_009.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate2_013.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate3_002.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate3_012.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate4_013.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate2_003.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate2_001.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate1_009.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate3_001.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate3_008.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate1_002.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate3_011.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate2_007.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate5_011.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate2_012.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate5_006.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate4_011.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate2_010.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate5_008.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate1_006.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate3_005.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate2_004.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate2_009.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate5_010.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate5_007.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate3_000.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate3_004.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate5_000.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate4_002.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate4_000.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate2_011.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate4_006.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate1_005.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate2_000.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate1_004.png
+MISSING: C:\Users\sonam\OneDrive\Desktop\DCD\annotation_workspace\labelme_review_workspace\images\cate4_005.png
+\nMissing: 72
+Unreadable: 0
+Readable with info: 0
+Unique SHA-256 hash groups: 0
+SHA-256 duplicate groups: 0
+\nUnderlying images (by resolved path): 72
+Images with multiple candidates: 51
+  cate1_000.png: 2 candidates: ['ped_Train_cate1_000_caries_01', 'ped_Test_cate1_000_negative']
+  cate1_001.png: 4 candidates: ['ped_Train_cate1_001_negative', 'ped_Test_cate1_001_caries_01', 'ped_Test_cate1_001_caries_02', 'ped_Test_cate1_001_caries_03']
+  cate1_002.png: 8 candidates: ['ped_Train_cate1_002_caries_01', 'ped_Test_cate1_002_caries_01', 'ped_Test_cate1_002_caries_02', 'ped_Test_cate1_002_caries_03', 'ped_Test_cate1_002_caries_04', 'ped_Test_cate1_002_caries_05', 'ped_Test_cate1_002_caries_06', 'ped_Test_cate1_002_caries_07']
+  cate1_003.png: 2 candidates: ['ped_Train_cate1_003_negative', 'ped_Test_cate1_003_negative']
+  cate1_004.png: 10 candidates: ['ped_Train_cate1_004_caries_01', 'ped_Train_cate1_004_caries_02', 'ped_Test_cate1_004_caries_01', 'ped_Test_cate1_004_caries_02', 'ped_Test_cate1_004_caries_03', 'ped_Test_cate1_004_caries_04', 'ped_Test_cate1_004_caries_05', 'ped_Test_cate1_004_caries_06', 'ped_Test_cate1_004_caries_07', 'ped_Test_cate1_004_caries_08']
+  cate1_005.png: 3 candidates: ['ped_Train_cate1_005_caries_01', 'ped_Test_cate1_005_caries_01', 'ped_Test_cate1_005_caries_02']
+  cate1_006.png: 6 candidates: ['ped_Train_cate1_006_caries_01', 'ped_Train_cate1_006_caries_02', 'ped_Test_cate1_006_caries_01', 'ped_Test_cate1_006_caries_02', 'ped_Test_cate1_006_caries_03', 'ped_Test_cate1_006_caries_04']
+  cate1_007.png: 14 candidates: ['ped_Train_cate1_007_caries_01', 'ped_Train_cate1_007_caries_02', 'ped_Train_cate1_007_caries_03', 'ped_Train_cate1_007_caries_04', 'ped_Train_cate1_007_caries_05', 'ped_Test_cate1_007_caries_01', 'ped_Test_cate1_007_caries_02', 'ped_Test_cate1_007_caries_03', 'ped_Test_cate1_007_caries_04', 'ped_Test_cate1_007_caries_05', 'ped_Test_cate1_007_caries_06', 'ped_Test_cate1_007_caries_07', 'ped_Test_cate1_007_caries_08', 'ped_Test_cate1_007_caries_09']
+  cate1_008.png: 5 candidates: ['ped_Train_cate1_008_caries_01', 'ped_Test_cate1_008_caries_01', 'ped_Test_cate1_008_caries_02', 'ped_Test_cate1_008_caries_03', 'ped_Test_cate1_008_caries_04']
+  cate1_009.png: 5 candidates: ['ped_Train_cate1_009_caries_01', 'ped_Train_cate1_009_caries_02', 'ped_Train_cate1_009_caries_03', 'ped_Train_cate1_009_caries_04', 'ped_Test_cate1_009_negative']
+Traceback (most recent call last):
+  File "C:\Users\sonam\OneDrive\Desktop\DCD\verify_files.py", line 113, in <module>
+    PYEOF
+NameError: name 'PYEOF' is not defined

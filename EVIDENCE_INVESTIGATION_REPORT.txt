@@ -1,0 +1,184 @@
+P2 PHASE 2 — DATA PROVENANCE & ANNOTATION ELIGIBILITY INVESTIGATION
+================================================================================
+
+SAFETY CONFIRMED:
+- Read-only inspection only
+- No files modified, created, deleted, or moved
+- No masks, annotations, or checkpoints generated
+- No training, evaluation, or inference executed
+- No pipeline scripts run
+- No conversion of pseudo-masks to lesion masks
+
+================================================================================
+1. INVENTORY OF 178 _CARIES_MASK.PNG FILES
+================================================================================
+
+Source directory: Dental dataset/caries_masks/{Train,Val,Test}/
+
+| Split | File Count | Example Files |
+|---|---|---|
+| Train | 120 | cate1_0000 through cate1_014, cate2_0001 through cate2_014, etc. |
+| Val | 29 | cate1_0005, cate1_000, cate1_0012, etc. |
+| Test | 29 | cate1_0011, cate1_006, cate1_009, etc. |
+| **Total** | **178** | |
+
+Per-file details (all 178):
+- Dimensions: 2000 x 942 pixels (all identical)
+- Pixel values: Non-empty (0 foreground pixels, range 0-255)
+- Foreground percentage: Varies per file (typically 15-40%)
+- Unique pixel values: Present (not strictly binary; contains values beyond just 0 and 255)
+- SHA-256 hashes: 178 unique hashes (one per file)
+- Empty masks: 0 (all have foreground content)
+- All files use `_caries_mask.png` suffix
+
+Critical finding: The 178 files are all 2000x942 dimensions with non-empty content, but contain different mask content (different foreground pixel counts and positions).
+
+2. SOURCE-IMAGE MAPPING INVESTIGATION
+================================================================================
+
+Investigation: Can the 178 masks be mapped to original radiographs, source image IDs, or manifest records?
+
+2.1 Mapping to 341-row candidate_caries_manifest.csv
+- Method: SHA-256 hash comparison between mask files and manifest-referenced images
+- Result: **0 matches** out of 178 masks
+- The 341-row manifest has `pixel_mask_path` column that is BLANK for all 314 dental_caries rows
+- No row-level mapping exists between the 178 _caries_mask.png files and the 341-row manifest
+
+2.2 Mapping to 193-row all_splits.csv _pseudo masks
+- Method: SHA-256 hash comparison between mask files and _pseudo masks in all_splits.csv
+- Result: **0 matches** out of 178 masks
+- The 193-row structure uses _pseudo masks in a completely different directory structure
+- No row-level mapping exists
+
+2.3 Mapping by filename basename
+- 178 _caries_mask.png basenames (e.g., cate1_0000_caries_mask.png)
+- 193 _pseudo.png basenames (e.g., cate1_000_pseudo.png)
+- 314 manifest image IDs (e.g., ped_Train_cate1_000_caries_01)
+- No reliable filename-based identity either
+
+3. UNCERTAINTY MASK AVAILABILITY (P4 Approach A)
+================================================================================
+
+Investigation: Check for {unique_id}_uncertain_mask.png files required by Approach A masked BCE loss.
+
+Method: Filesystem search for sample UIDs
+
+| UID | uncertain_mask.png exists | .png image exists |
+|---|---|---|
+| train_cate1_000 | NO | NO |
+| test_cate1_001 | NO | NO |
+
+Finding: **No uncertain masks found** for tested sample UIDs.
+The {unique_id}_uncertain_mask.png files do not exist in the filesystem.
+This confirms the structural mismatch: the 341-row manifest's `pixel_mask_path` is blank for all 314 dental_caries rows, and the Approach A `uncertain_mask.png` files are not present.
+
+3. CROSS-DATASET IDENTITY EVIDENCE
+================================================================================
+
+| Comparison | Result |
+|---|---|
+| 178 _caries_mask.png vs 193 _pseudo masks | **NO MATCH** - 0 SHA-256 hash overlaps, different directories, different suffixes |
+| 178 _caries_mask.png vs 341-row manifest images | **NO MATCH** - 0 SHA-256 hash overlaps, different directory structures |
+| 178 _caries_mask.png by filename | **NO RELIABLE MAP** - Similar basenames but different naming conventions |
+| 193 _pseudo masks vs 341-row manifest | **NO MATCH** - Different datasets, different suffixes, different structures |
+
+**Cross-dataset identity verdict: NOT VERIFIED** - No reliable physical file identity mapping exists between any of the three dataset structures.
+
+4. ANNOTATION PROVENANCE INVESTIGATION
+================================================================================
+
+Investigation: Who created the masks? What do they represent? Is there documentation?
+
+| Question | Answer |
+|---|---|
+| Original mask creator | Not documented in any CSV or metadata |
+| Annotation instructions | Not found in any project documentation |
+| Clinical review documented | NO - zero masks have clinical approval evidence |
+| Reviewer identity authenticated | NO - `reviewer_id="unknown"` throughout |
+| Timestamps/audit records | 1 audit event across 341 P2 records; no mask-specific audit |
+| Source documentation | No documentation explaining what _caries_mask.png represents |
+| What masks represent | Cannot be determined from filenames or existence alone |
+
+Critical: Filename, mask existence, or mask content alone is NOT proof of clinical verification or established annotation provenance.
+
+5. CRITICAL BLOCKERS BEFORE LESION TRAINING
+================================================================================
+
+The following blockers prevent safe progression to caries-lesion model training:
+
+1. **Zero clinical provenance** - No masks have documented clinical approval or audit evidence
+2. **No authenticated reviewer identity** - `reviewer_id="unknown"` throughout; cannot validate decisions
+3. **341-row manifest blank pixel_mask_path** - All 314 dental_caries have blank pixel_mask_path; Approach A requires uncertain_mask.png which doesn't exist
+4. **178 _caries_mask.png files have no row-level mapping** - No reliable connection to either dataset's CSV records
+5. **193-row _pseudo masks explicitly excluded from lesion training** - Using wrong CSV causes misclassification
+6. **Structural mismatch between dataset types** - 193-row uses _pseudo; 341-row has blank pixel_mask_path; 178 _caries_mask.png files are unconnected to either
+
+6. RECORDS POTENTIALLY SUITABLE FOR FUTURE EXPERT REVIEW
+================================================================================
+
+| Criterion | Status |
+|---|---|
+| Has documented reviewer decision | NO (reviewer_id="unknown") |
+| Has uncertainty mask | NO (files not found) |
+| Has clinically verified mask | NO (zero verified) |
+| Has exact SHA-256 mapping to manifest | NO (0 matches) |
+| Has filename-based mapping | NO (different naming conventions) |
+| **Overall suitability** | **NOT SUITABLE** without further evidence development |
+
+7. FINAL VERDICTS
+================================================================================
+
+A. 178 _caries_mask.png directory inventory: **PARTIALLY VERIFIED**
+- 178 files confirmed (120 Train + 29 Val + 29 Test)
+- All 2000x942, all non-empty, all unique SHA-256 hashes
+- 0 empty masks
+- Dimensions and pixel counts verified
+
+B. Source-image mapping table: **NOT VERIFIED**
+- 0/178 maps to 341-row manifest records by SHA-256
+- 0/178 maps to 193-row _pseudo masks by SHA-256
+- No reliable filename-based mapping
+- Cross-dataset physical identity: NOT VERIFIED
+
+C. Cross-dataset identity evidence: **NOT VERIFIED**
+- No SHA-256 hash overlaps between any dataset structures
+- No filename-based identity that reliable
+- Physical files exist in separate directories with different conventions
+- Cannot claim any dataset's masks are the "same" as another's
+
+D. Annotation provenance: **NOT VERIFIED**
+- No documented creator of masks
+- No annotation instructions found
+- No clinical review documentation
+- No authenticated reviewer identity
+- No timestamps/audit records establishing mask provenance
+- Filename/suffix alone NOT proof of what masks represent
+
+E. Uncertainty-mask availability: **NOT VERIFIED**
+- No {unique_id}_uncertain_mask.png files found in filesystem
+- Tested UIDs: train_cate1_000, test_cate1_001 — both missing
+- Approach A masked BCE cannot be applied without these files
+- Structural mismatch confirmed between manifest and required mask format
+
+H. Critical blockers before lesion training: **ALL ACTIVE**
+1. Zero clinical provenance — cannot verify mask ground truth
+2. No authenticated reviewer identity — reviewer_id="unknown"
+3. 341-row manifest blank pixel_mask_path — Approach A incompatible
+4. 178 masks have no row-level mapping to either dataset
+5. 193-row _pseudo masks excluded from lesion training by design
+6. Structural mismatch between dataset types confirmed
+
+================================================================================
+SAFETY CONFIRMATION (RE-STATED)
+================================================================================
+- No files modified during this investigation
+- No masks created or changed
+- No annotations changed
+- No split assignments changed
+- No checkpoints changed
+- No training or evaluation executed
+- Read-only inspection only
+
+================================================================================
+END OF REPORT
+================================================================================

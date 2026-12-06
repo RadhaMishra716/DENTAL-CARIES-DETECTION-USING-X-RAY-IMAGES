@@ -1,0 +1,610 @@
+P2 PHASE 4 — NEW EXPERT-REVIEWED GROUND-TRUTH DATASET DESIGN
+================================================================================
+
+DESIGN ONLY — NO IMPLEMENTATION
+
+================================================================================
+SAFETY AND SCOPE CONFIRMATION
+--------------------------------------------------------------------------------
+- Read-only inspection and documentation only
+- No file modifications, creations, deletions, renames, or moves
+- No masks, polygons, annotations, splits, or manifests generated
+- No training, evaluation, or inference executed
+- No clinician contacts or claims of clinical approval
+- Pseudo-masks, bounding boxes, filenames, reviewer-status strings, and test audit events
+  are NOT treated as clinical ground truth
+- All design decisions labeled: Evidence-backed / Proposed / Requires user approval /
+  Requires qualified dental expert input
+
+================================================================================
+1. CURRENT EVIDENCE AND UNRESOLVED GAPS
+================================================================================
+
+| Category | Evidence | Status |
+|---|---|---|
+| 100 shared radiographs | 100/100 SHA-256 matches between Children's and Pediatric datasets; same physical 
+   radiographs, different filenames (e.g., cate1_002.png vs cate1_001.png) | VERIFIED |
+| 193-row Children's dataset | 193 radiographs with _pseudo (tooth/crown) masks; metrics (Dice 92.29%, IoU 85.80%) 
+   measured against pseudo-masks, NOT verified lesion masks | DOCUMENTED |
+| 341-row candidate manifest | 314 dental_caries + 27 negative_control; all 314 dental_caries have blank 
+   pixel_mask_path; 27 negative_control have annotation_status=confirmed_negative_candidate | DOCUMENTED |
+| 178 _caries_mask.png files | 120 Train + 29 Val + 29 Test; all 2000×942, all non-empty, all unique SHA-256; 
+   no row-level mapping to either CSV; no documented source/origin | INVENTORYED but MAPPING |
+| Zero clinically verified masks | No masks across any dataset have clinical approval evidence or audit trail | NOT VERIFIED |
+| reviewer_id="unknown" | Development-mode placeholder throughout; no authenticated infrastructure | NOT AUTHENTICATED |
+| No uncertain_mask.png files | {unique_id}_uncertain_mask.png absent from filesystem; Approach A masked BCE 
+   loss cannot be applied without these files | NOT AVAILABLE |
+| dentist_01 audit event | Standalone test event (uid: test_candidate_001); reviewer_id="dentist_01", 
+   decision="confirmed_lesion"; NOT from production API; API returns "unknown" | TEST DATA ONLY |
+| Annotation workflow | 73 labelme files with caries_candidate_bbox rectangles only; NO caries_lesion_polygon 
+   shapes actually traced per protocol "GUIDE ONLY" instruction | PROTOCOL NOT FOLLOWED |
+
+================================================================================
+2. CANONICAL IMAGE IDENTITY SYSTEM
+================================================================================
+
+2.1 Physical Image Identity Grouping
+--------------------------------------------------------------------------------
+RULE: Two source images are the same physical radiograph iff their SHA-256 hashes 
+match exactly.
+
+GROUPING MECHANISM:
+- Compute SHA-256 of original radiograph file (raw PNG/JPEG, not mask)
+- Group images by equality of SHA-256 hash
+- Each group = one canonical physical_image_id
+
+CROSS-DATASET GROUPING (VERIFIED):
+- 100 physical images appear in both Children's dataset and Pediatric disease detection dataset
+- These 100 form one canonical group: physical_image_id = SHA-256 hash of the source radiograph
+- All duplicate representations (different filenames, different dataset conventions) 
+  are assigned to the same physical_image_id
+- Example: Children's "cate1_002.png" and Pediatric "cate1_001.png" share SHA-256 
+  → both map to physical_image_id = that SHA-256 hash
+
+GROUP ASSIGNMENT PROTOCOL:
+1. For each raw radiograph file in any dataset directory, compute SHA-256
+2. Build mapping: sha256_hash → [list of (dataset, split, filename, relative_path)]
+3. Each unique SHA-256 becomes a physical_image_id
+4. All rows/records referencing images with the same SHA-256 are assigned to that group
+
+2.2 Preventing Partition Leakage
+--------------------------------------------------------------------------------
+CRITICAL: Splitting must be at the physical_image_group level, not the CSV-row level.
+
+PROTOCOL:
+- Before any split assignment, check: does any physical_image_group have members 
+  in more than one partition?
+- If yes: that group must remain entirely in one partition
+- If no: standard split procedures apply
+
+IMPLEMENTATION:
+- Build physical_image_groups from SHA-256 hashing of all raw radiograph files
+- Assign each group to exactly one partition (Train/Val/Test)
+- All CSV rows, mask files, and annotations referencing images in that group 
+  are routed to that partition
+- This guarantees: 0 SHA-256 overlap between any pair of partitions
+
+2.3 Handling Near-Duplicates and Perceptual Hashing
+--------------------------------------------------------------------------------
+DEFERRED: Perceptual hashing is NOT part of the initial identity system.
+
+INITIAL SYSTEM (only):
+- Exact SHA-256 equality only
+- No perceptual similarity scoring
+- No "near-duplicate" classification
+- If future work adds perceptual hashing, it must be an ADDITIONAL filter on top 
+  of the exact SHA-256 system, not a replacement
+
+RATIONALE: The 100-image cross-dataset identity is already established by exact 
+SHA-256. Perceptual hashing introduces subjectivity and is not needed for the 
+identity system to function.
+
+2.4 Preserving Original Source Records
+--------------------------------------------------------------------------------
+DO NOT overwrite, rename, or move original files.
+
+PROTOCOL:
+- Original radiograph files in Dental dataset/ remain untouched
+- Original CSV manifests (candidate_caries_manifest.csv, all_splits.csv) remain untouched
+- New canonical registry is SEPARATE from existing records
+- Each new registry entry references (does not modify) original source paths
+- Audit trail: new registry is the authoritative source for the expert-reviewed dataset,
+  not the original CSVs
+
+================================================================================
+3. EXPERT ANNOTATION WORKFLOW DESIGN
+================================================================================
+
+3.1 Reviewer Authentication and Identity
+--------------------------------------------------------------------------------
+REQUIRED INFRASTRUCTURE (not yet implemented):
+- Each qualified dental expert is assigned a unique, authenticated reviewer_id
+- This replaces the current `reviewer_id="unknown"` placeholder
+- Reviewer identity is verified via deployed authentication middleware (OUT OF SCOPE for 
+  this design — requires user approval and external implementation)
+- Every review decision records: reviewer_id, reviewer_display_name, timestamp_utc
+
+3.2 Review States and Transitions
+--------------------------------------------------------------------------------
+STATE MACHINE (5 states, with audit trail):
+
+| State | Meaning | Next Allowed States | Audit Event |
+|---|---|---|---|
+| pending_review | Initial state, no decision recorded | confirmed_lesion, confirmed_negative, uncertain, requires_expert_review | YES — event created |
+| confirmed_lesion | Lesion verified by expert reviewer | pending_review (corrections only) | YES — event created |
+| confirmed_negative | No caries verified by expert reviewer | pending_review (corrections only) | YES — event created |
+| uncertain | Boundary ambiguous; some pixels uncertain | pending_review, requires_expert_review | YES — event created |
+| requires_expert_review | Needs second expert opinion | pending_review, confirmed_lesion, confirmed_negative, uncertain | YES — event created |
+
+TRANSITION RULES (enforced):
+- pending_review → {confirmed_lesion, confirmed_negative, uncertain, requires_expert_review}
+- confirmed_lesion → {pending_review} (corrections only)
+- confirmed_negative → {pending_review} (corrections only)
+- uncertain → {pending_review, requires_expert_review}
+- requires_expert_review → {pending_review, confirmed_lesion, confirmed_negative, uncertain}
+
+3.3 Annotation Protocol
+--------------------------------------------------------------------------------
+PROTOCOL (based on CLINICAL_ANNOTATION_PROTOCOL.md, with explicit compliance requirements):
+
+STEP 1: Source Radiograph Selection
+- Expert reviews raw radiographs (not masks, not pseudo-masks)
+- Select from canonical physical_image_groups
+
+STEP 2: Lesion Polygon Tracing
+- Use LabelMe or CVAT to trace exact visible demineralization/radiolucent cavitation boundary
+- Label: `caries_lesion_polygon`
+- Do NOT trace entire anatomical tooth crown
+- Do NOT include normal pulp chambers, healthy enamel, or alveolar bone
+- Do NOT label restored margins unless secondary recurrent caries is clearly visible
+
+STEP 3: Uncertain Margin Handling
+- For interproximal overlap or cervical burnout where boundary is ambiguous:
+  - Trace only the high-confidence demineralized cavitation center
+  - Add flag `"uncertain_margin": true` in polygon properties
+  - Does NOT establish uncertain pixels as clinically confirmed lesions
+
+STEP 4: Negative Control Verification
+- For confirmed negative candidates: verify absence of caries on radiograph
+- Record annotation_status and reviewer_decision
+
+STEP 5: Quality Check
+- 20% of cases must be independently verified by a second dental reviewer (per protocol §4)
+- Disagreement resolution: adjudication by third reviewer or expert panel
+
+3.4 Uncertain Lesion Boundaries
+--------------------------------------------------------------------------------
+DESIGN:
+- If boundary is ambiguous: trace high-confidence center, flag uncertain_margin: true
+- The resulting mask is NOT a fully confirmed lesion mask
+- Pixels where uncertain_mask == 1 are excluded from supervision (valid_mask = 
+  uncertain_mask == 0 approach for Approach A)
+- If separate-channel tracking of confirmed vs. uncertain regions is required, this 
+  is a deferred enhancement (see P4 design proposal)
+- Until then, treat the single binary mask as a pragmatic workflow artifact, NOT 
+  clinical ground truth
+
+3.5 Second Reviewer and Adjudication
+--------------------------------------------------------------------------------
+PROTOCOL:
+- 20% of cases independently verified by second dental reviewer (per CLINICAL_ANNOTATION_ 
+  PROTOCOL.md §4)
+- If second reviewer disagrees with first: third expert reviewer or adjudication panel
+- All decisions recorded in audit events with reviewer_id, timestamps
+- Final decision: majority vote or panel decision, recorded as new audit event
+
+================================================================================
+4. DATASET SCHEMAS AND ELIGIBILITY RULES
+================================================================================
+
+4.1 Canonical Image Registry Schema
+--------------------------------------------------------------------------------
+FIELDS (per physical image group):
+
+| Field | Type | Description | Example |
+|---|---|---|---|
+| physical_image_id | string | SHA-256 hash of raw radiograph (hex) | "ceb973a73cfaed5c19529c5f27c55dd43976f6050d21d74401e37dbfea2b87da" |
+| source_datasets | array[string] | Datasets where this image appears | ["Children's dental caries segmentation", "Pediatric dental disease detection"] |
+| source_paths | array[string] | Original file paths in each dataset | ["Dental dataset/Children's.../Train/images/cate1_002.png", "Dental dataset/Pediatric.../Train/images/cate1_001.png"] |
+| splits | array[string] | Partitions assigned (must be exactly one) | ["Train"] |
+| n_annotations | integer | Number of expert annotations recorded | 0 |
+| n_reviewer_decisions | integer | Number of reviewer decisions recorded | 0 |
+| review_status | string | Latest review state | "pending_review" |
+| last_reviewer_id | string | ID of last reviewer (authenticated) | "dentist_042" |
+| last_review_timestamp | datetime | UTC timestamp of last review | "2026-12-05T14:30:00Z" |
+| annotation_provenance | string | Reference to annotation file or "none" | "annotation_001.json" |
+
+KEY RULE: splits array must contain exactly ONE element (Train/Val/Test). 
+Groups with 0 or >1 splits require resolution before training eligibility.
+
+4.2 Annotation Record Schema
+--------------------------------------------------------------------------------
+FIELDS (per image group annotation):
+
+| Field | Type | Description | Example |
+|---|---|---|---|
+| annotation_id | string | Unique identifier | "annot_001" |
+| physical_image_id | string | Linked canonical ID | "ceb973a7..." |
+| reviewer_id | string | Authenticated expert identifier | "dentist_042" |
+| reviewer_display_name | string | Expert's name | "Dr. Smith" |
+| timestamp_utc | datetime | When annotation was recorded | "2026-12-05T14:30:00Z" |
+| decision | string | {confirmed_lesion, confirmed_negative, uncertain, requires_expert_review} | "confirmed_lesion" |
+| evidence_reference | string | Optional reference (study ID, etc.) | "study_2026_042" |
+| lesion_polygon_wkt | string | WKT representation of lesion polygon | "POLYGON((...))" |
+| uncertain_margin | boolean | Whether boundary was flagged uncertain | false |
+| quality_flag | boolean | Whether passed QA (default: false until 20% dual-review) | false |
+
+4.3 Uncertainty Mask Schema
+--------------------------------------------------------------------------------
+FIELDS (per image group, if applicable):
+
+| Field | Type | Description | Example |
+|---|---|---|---|
+| uncertain_mask_path | string | File path to {physical_image_id}_uncertain_mask.png | "Dental dataset/.../{sha}_uncertain_mask.png" |
+| exists | boolean | Whether file physically exists on filesystem | true/false |
+| valid_values | array[int] | Pixel values present (expected: {0, 255} or subset) | [0, 255] |
+| n_valid_pixels | integer | Count of pixels where valid_mask == 1 | 15420 |
+| valid_mask_definition | string | How valid_mask is computed | "(uncertain_mask == 0)" |
+
+ELIGIBILITY RULE:
+- Approach A masked BCE training requires: uncertain_mask_path exists AND 
+  valid_values ⊆ {0, 255} AND n_valid_pixels > 0
+- If any condition fails: sample is INELIGIBLE for masked BCE training
+- INELIGIBLE samples are tracked but not included in eligible training batch
+
+4.4 Reviewer Decision Schema
+--------------------------------------------------------------------------------
+FIELDS:
+
+| Field | Type | Description |
+|---|---|---|
+| decision_id | string | Unique audit event ID |
+| physical_image_id | string | Linked canonical ID |
+| reviewer_id | string | Authenticated expert identifier |
+| previous_decision | string | prior state, or null if initial |
+| new_decision | string | one of: pending_review, confirmed_lesion, confirmed_negative, uncertain, requires_expert_review |
+| review_reason | string | Free-text rationale from reviewer |
+| evidence_reference | string | Optional reference (study ID, clinical findings, etc.) |
+| timestamp_utc | datetime | When decision was recorded |
+| audit_event | string | Reference to JSONL audit event file |
+
+ELIGIBILITY:
+- No training eligibility is claimed from reviewer_decision alone
+- Training requires: verified lesion polygons AND uncertain masks AND authenticated reviewer_id ≠ "unknown"
+- reviewer_id="unknown" → sample INELIGIBLE regardless of decision string
+
+4.5 Eligibility Rules for Training, Validation, and Testing
+--------------------------------------------------------------------------------
+
+TRAINING SPLIT ELIGIBILITY (strict):
+A sample is eligible for training IF ALL of the following are true:
+[1] Physical image has exactly one canonical partition assignment (Train)
+[2] Expert lesion polygon exists (caries_lesion_polygon drawn, not just candidate bbox)
+[3] Uncertainty mask {physical_image_id}_uncertain_mask.png exists on filesystem
+[4] Uncertainty mask has valid values (0 and/or 255)
+[5] Uncertainty mask has n_valid_pixels > 0 (at least some supervisable pixels)
+[6] Reviewer decision = confirmed_lesion AND reviewer_id is authenticated (≠ "unknown")
+[7] 20% dual-reviewer QA passed (if this is a QA-checked sample)
+
+If ANY condition fails: sample is INELIGIBLE, tracked by exclusion reason, 
+and NOT included in training batch.
+
+VALIDATION SPLIT ELIGIBILITY:
+A sample is eligible for validation if ALL of the following are true:
+[1] Physical image has exactly one canonical partition assignment (Val)
+[2] Expert lesion polygon exists (caries_lesion_polygon drawn)
+[3] No uncertain mask eligibility requirement (val has no filtering per design)
+[4] Reviewer decision recorded (any state acceptable for val)
+
+If ANY condition fails: sample is tracked but Val loader proceeds without 
+eligibility filtering (by design: filtering only on train).
+
+TEST SPLIT ELIGIBILITY:
+A sample is eligible for testing if ALL of the following are true:
+[1] Physical image has exactly one canonical partition assignment (Test)
+[2] No eligibility filtering (held-out, untouched per pipeline design)
+[3] Reviewer decision recorded OR not required for held-out test
+
+CRITICAL: Eligibility filtering is applied to TRAIN split ONLY. Val and Test 
+have NO eligibility filtering — this is an explicit design decision.
+
+4.5.1 Closure Rules (Missing/Unresolved)
+--------------------------------------------------------------------------------
+MISSING uncertain_mask.png → INELIGIBLE for training (ValueError raised)
+MISSING lesion polygon → INELIGIBLE for training (ValueError raised)
+reviewer_id = "unknown" → INELIGIBLE for training (regardless of decision)
+UNRESOLVED review state (pending_review with no decision) → INELIGIBLE 
+  for training (must be reviewed first)
+CLASS IMBALANCE → Does NOT override eligibility checks; insufficient samples 
+  do not lower acceptance thresholds
+
+================================================================================
+5. HANDLING EXISTING 178 MASKS
+================================================================================
+
+5.1 Quarantine Protocol
+--------------------------------------------------------------------------------
+ACTION: Preserve all 178 _caries_mask.png files unchanged.
+
+DIRECTORY: `Dental dataset/caries_masks/{Train,Val,Test}/` (all 178 files)
+
+RULE: Do NOT associate them with radiographs using guessed filenames.
+
+EVIDENCE REQUIRED for each mask to be accepted:
+| Evidence Requirement | Status |
+|---|---|
+| SHA-256 hash of mask file documented in registry | NOT YET |
+| Mapping to physical_image_id via source radiograph | NOT YET |
+| Annotation provenance (who created, when, why) | NOT YET |
+| Connection to expert-reviewed lesion polygon | NOT ESTABLISHED |
+| Clinical verification (reviewer_id authenticated) | NOT VERIFIED |
+
+5.2 Mapping Evidence Tiers
+--------------------------------------------------------------------------------
+TIER 0 (Unmapped — default state):
+- Mask file exists in caries_masks/ directory
+- No documented mapping to physical_image_id
+- No annotation provenance
+- Classification: UNMAPPED
+- Action: Keep file in quarantine; do NOT use for training
+
+TIER 1 (Filename-based candidate):
+- Mask basename matches some filename pattern (e.g., cate1_0000_caries_mask.png)
+- No SHA-256 identity confirmed with source radiograph
+- Classification: FILENAME_CANDIDATE (unreliable)
+- Action: Do NOT use for training; document as candidate only
+
+TIER 2 (SHA-256 to source radiograph):
+- Mask SHA-256 matches raw radiograph SHA-256
+- But: mask-to-radiograph identity does NOT imply mask is a verified lesion mask
+- Classification: SHARED_SOURCE (physical identity established, mask provenance NOT established)
+- Action: Map to physical_image_id, but still requires expert annotation before training use
+
+TIER 3 (Expert-verified lesion mask):
+- Mask documented as expert-traced caries_lesion_polygon
+- Reviewer decision = confirmed_lesion with authenticated reviewer_id
+- Uncertainty mask exists with valid values
+- Classification: VERIFIED LESION MASK
+- Action: Eligible for training if all other checks pass
+
+5.3 Mask Acceptance/Rejection/Unmapped Decisions
+--------------------------------------------------------------------------------
+| Decision | Condition | Action |
+|---|---|---|
+| Accept for training | Tier 3 + all eligibility checks pass (lesion polygon, uncertain mask, 
+  authenticated reviewer_id ≠ "unknown") | Include in eligible training batch |
+| Reject for training | Any eligibility check fails (missing uncertain mask, blank pixel_mask_path, 
+  reviewer_id="unknown", missing lesion polygon, invalid uncertain mask values) | Track exclusion reason; sample excluded from batch |
+| Remain unmapped | Tier 0 or Tier 1 (no established identity/provenance) | Keep file in quarantine; document as unmapped; 
+  DO NOT include in training regardless of filename or existence |
+
+5.4 Preservation During Investigation
+--------------------------------------------------------------------------------
+- All 178 files preserved with original names, paths, and content
+- No mask files renamed, moved, or deleted
+- New registry entries reference original paths without modifying files
+- Audit log tracks: which masks received which tier classification, by whom, when
+- Final determination of mask eligibility requires qualified dental expert review
+
+================================================================================
+6. LEAKAGE-SAFE SPLIT STRATEGY
+================================================================================
+
+6.1 Physical-Image-Group-Level Splitting
+--------------------------------------------------------------------------------
+PROTOCOL: Split at the canonical physical_image_group level, NOT at the CSV-row 
+or filename level.
+
+STEPS:
+1. Build physical_image_groups from SHA-256 hashing of all raw radiograph files
+   across ALL datasets (193-row Children's + 341-row manifest + any additional)
+2. Each group gets exactly one physical_image_id (the SHA-256 hash)
+3. Assign each group to exactly one partition: Train, Val, or Test
+4. All CSV rows, mask files, and annotations referencing images in that group 
+   are routed to that partition
+
+GUARANTEE: 0 SHA-256 overlap between any pair of partitions (Train∩Val, Train∩Test, 
+Val∩Test = ∅)
+
+6.2 The 100 Shared Radiographs
+--------------------------------------------------------------------------------
+SPECIAL HANDLING: The 100 physical images appearing in both Children's and Pediatric 
+datasets MUST remain in the same partition.
+
+RULE: Physical image groups with members across multiple original datasets are assigned 
+to the same partition to prevent cross-dataset leakage.
+
+PROCEDURE:
+1. Identify groups where physical_image_id appears in both Children's and Pediatric datasets
+2. These 100 groups are treated as atomic units
+3. Assign the entire group to one partition (based on split feasibility)
+4. All duplicate representations (different filenames, different dataset conventions) 
+   in that group travel together
+
+Example: If physical_image_id X appears as Children's "cate1_002.png" AND Pediatric 
+"cate1_001.png", and group X is assigned to Train, THEN:
+- All CSV rows referencing children's cate1_002.png go to train.csv
+- All CSV rows referencing pediatric cate1_001.png go to train.csv
+- No leakage to val or test from this group
+
+6.3 Checking Leakage: Image-Level and Annotation-Level
+--------------------------------------------------------------------------------
+IMAGE-LEAKAGE CHECK (automated):
+- Compute SHA-256 of all raw radiograph files in each partition
+- Verify: Train∩Val SHA-256 = ∅, Train∩Test SHA-256 = ∅, Val∩Test SHA-256 = ∅
+- If any intersection non-empty: split reassignment required
+
+ANNOTATION-LEAKAGE CHECK (automated):
+- For each partition, collect all physical_image_ids present
+- Verify: no physical_image_id appears in >1 partition
+- Check: no annotation (lesion polygon, uncertain mask, reviewer decision) references 
+  a physical_image_id that also appears in another partition
+
+6.4 Handling Class Imbalance Without Weakening Identity Controls
+--------------------------------------------------------------------------------
+RULE: Limited sample size (especially after eligibility filtering) does NOT justify 
+weakening identity controls.
+
+PROCEDURE:
+- If eligible Train samples < minimum required: investigate why (missing masks, 
+  unresolved reviewer decisions, etc.) — do NOT lower eligibility thresholds
+- Consider: expert review batch to annotate additional samples, rather than 
+  admitting ineligible samples
+- Document: number of ineligible samples and reason for exclusion
+- Alternative: expand expert review to increase eligible sample count, maintaining 
+  all identity controls
+
+6.5 Split Assignment Algorithm (Pseudocode)
+--------------------------------------------------------------------------------
+
+```
+function assign_splits(physical_image_groups, desired_ratios=[135, 29, 29]):
+    # Group by physical_image_id
+    # Ensure 100 shared groups stay together
+    # Round-robin or optimized assignment to match desired ratios
+    # where possible given group constraints
+    
+    # Step 1: Identify atomic groups (100 shared across datasets)
+    atomic_groups = [g for g in physical_image_groups if g.n_datasets > 1]
+    
+    # Step 2: Assign atomic groups first (keep together)
+    assignments = {}
+    for group in atomic_groups:
+        partition = round_robin_next_partition()  # respects desired ratios
+        assignments[group.physical_image_id] = partition
+    
+    # Step 3: Assign remaining groups individually
+    remaining = [g for g in physical_image_groups if g not in atomic_groups]
+    for group in remaining:
+        partition = round_robin_next_partition()
+        assignments[group.physical_image_id] = partition
+    
+    # Step 4: Verify leakage
+    assert no_SHA_256_overlap_between_partitions(assignments)
+    
+    return assignments
+```
+
+================================================================================
+7. DESIGN DOCUMENT DELIVERABLES
+================================================================================
+
+The Phase 4 design document contains these 9 sections:
+
+1. Current evidence and unresolved gaps (completed above)
+2. Proposed architecture and workflow (Sections 2-3 above)
+3. Data schemas with field definitions (Section 4 above)
+4. Reviewer and annotation state transitions (Section 3.2, 3.3 above)
+5. Mask and sample eligibility rules (Section 4.5, 5 above)
+6. Leakage-safe split algorithm (Section 6 above)
+7. Quality-control and acceptance criteria (embedded in eligibility rules)
+8. Risks, limitations, and required human decisions (see below)
+9. Phased implementation plan with dependencies (see Section 8 below)
+
+8. Risks, Limitations, and Required Human Decisions
+--------------------------------------------------------------------------------
+
+| Risk / Limitation | Mitigation |
+|---|---|
+| Zero clinically verified masks exist | Expert review MUST precede any training; cannot bypass |
+| reviewer_id="unknown" throughout | Authentication infrastructure required before training eligibility can be claimed |
+| 178 masks have no established mapping | Quarantine protocol; masks remain unmapped until expert annotation provided |
+| No uncertain_mask.png files | Approach A masked BCE cannot run until these are created per sample |
+| 100 shared images across datasets | Must keep groups atomic; prevents optimal split ratios but preserves integrity |
+| Annotation workflow had only candidate bboxes, no lesion polygons | New expert review must trace actual lesion polygons; old bboxes are NOT ground truth |
+| Limited sample size (100 unique images after dedup) | Do NOT weaken identity controls; expand expert review instead |
+| Val/Test have no eligibility filtering (by design) | Must accept this limitation; monitor for unreviewed samples in val/test |
+
+REQUIRED HUMAN DECISIONS (before any implementation):
+1. Approve design of canonical physical_image_id system based on SHA-256
+2. Approve expert annotation workflow and state machine design
+3. Approve eligibility rules for training (all 7 conditions)
+4. Approve quarantine and provenance-investigation process for 178 masks
+5. Approve split strategy (physical-group level, 100-group atomicity)
+6. Approve reviewer authentication integration (replace "unknown" with authenticated IDs)
+7. Approve uncertain mask creation workflow ({unique_id}_uncertain_mask.png)
+8. Approve user acceptance of "training not eligible until expert review complete" position
+
+9. PHASED IMPLEMENTATION PLAN WITH DEPENDENCIES
+--------------------------------------------------------------------------------
+
+PHASE 1 — DESIGN APPROVAL (current state)
+- [ ] User approves all design decisions in this document
+- [ ] Qualified dental expert availability confirmed
+- [ ] Reviewer authentication infrastructure scope defined
+- [ ] Decision: proceed to Phase 2 or abort
+
+PHASE 2 — EXPERT ANNOTATION WORKFLOW SETUP
+- [ ] Design annotation user interface (LabelMe/CVAT workflow)
+- [ ] Design audit event JSONL schema
+- [ ] Design reviewer authentication middleware integration points
+- [ ] Design uncertain mask generation process
+- [ ] USER APPROVAL REQUIRED before annotation begins
+
+PHASE 3 — EXPERT ANNOTATION SESSION
+- [ ] Qualified dental experts trace lesion polygons on source radiographs
+- [ ] Record reviewer decisions with authenticated reviewer_id
+- [ ] Generate {unique_id}_uncertain_mask.png per annotated sample (if Approach A)
+- [ ] Record all decisions in audit events
+- [ ] USER APPROVAL REQUIRED before proceeding to Phase 4
+
+PHASE 4 — CANONICAL REGISTRY AND SPLIT ASSIGNMENT
+- [ ] Build physical_image_groups from SHA-256 hashing
+- [ ] Assign all groups to Train/Val/Test partitions (atomic 100-group handling)
+- [ ] Populate canonical image registry
+- [ ] Apply eligibility filtering to train.csv samples
+- [ ] Generate eligible training dataset
+- [ ] USER APPROVAL REQUIRED before training authorization
+
+PHASE 5 — TRAINING AUTHORIZATION
+- [ ] All eligibility checks pass for selected training samples
+- [ ] reviewer_id authenticated (≠ "unknown") for all eligible samples
+- [ ] Uncertainty masks exist and have valid values for all eligible samples
+- [ ] Dual-reviewer QA passed where required
+- [ ] SPLIT LEAKAGE VERIFIED: 0 SHA-256 overlap between partitions
+- [ ] USER APPROVAL REQUIRED before training executes
+
+================================================================================
+9. FINAL RESTRICTIONS (ABSOLUTE)
+================================================================================
+
+- Do NOT implement any design changes — design only
+- Do NOT edit any existing code files
+- Do NOT create new masks, annotations, or splits
+- Do NOT run training, evaluation, or inference
+- Do NOT contact clinicians or claim clinical approval
+- Do NOT treat pseudo-masks, bounding boxes, filenames, or reviewer_status strings 
+  as clinical ground truth
+- Do NOT assume that SHA-256 equality or filename similarity proves clinical correctness
+- Do NOT declare any sample eligible for training without ALL eligibility checks passing
+- WAIT FOR EXPLICIT USER APPROVAL before any implementation, expert engagement, 
+  or training authorization
+
+================================================================================
+DECISIONS REQUIRING USER APPROVAL BEFORE IMPLEMENTATION
+================================================================================
+
+1. Approve the canonical physical_image_id system based on SHA-256 grouping
+2. Approve the expert annotation workflow with 5-state review machine
+3. Approve the 7-condition eligibility rule set for training
+4. Approve the quarantine and provenance-investigation process for 178 masks
+5. Approve the leakage-safe split strategy with 100-group atomicity
+6. Approve integration of reviewer authentication (replacing "unknown" with 
+   authenticated reviewer_ids from deployed middleware)
+7. Approve the uncertain mask creation workflow ({unique_id}_uncertain_mask.png)
+8. Approve the decision to require qualified dental expert review before any 
+   lesion-model training authorization
+9. Approve the phased implementation plan and all go/no-go gates between phases
+
+Each decision must be explicitly approved or the design remains at an impasse 
+until user resolution.
+
+================================================================================
+END OF P2 PHASE 4 DESIGN DOCUMENT
+================================================================================
+
+STRICT READ-ONLY: No files modified, no implementation, no training authorization.
+All design decisions labeled as Evidence-backed / Proposed / Requires user approval /
+  Requires qualified dental expert input.
+
+Wait for explicit user approval before any implementation.

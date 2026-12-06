@@ -1,0 +1,442 @@
+P2 PHASE 4A — SCIENTIFIC ELIGIBILITY & DATASET ACCOUNTING CORRECTION
+================================================================================
+
+DESIGN ONLY — NO IMPLEMENTATION
+
+Absolute restrictions: Read-only inspection and design-document correction only.
+No file modifications to application code, datasets, masks, annotations, manifests, or splits.
+No training, evaluation, or inference. No clinician contacts. No implementation.
+All claims labeled: Evidence-backed / Proposed / Requires expert/user approval.
+
+================================================================================
+CORRECTION REPORT
+================================================================================
+
+Issues identified in P2_PHASE4_DESIGN.txt that require correction:
+
+--------------------------------------------------------------------------------
+1. VAL/TEST eligibility filtering (Section 4.5 of original design)
+--------------------------------------------------------------------------------
+CURRENT PROBLEM: Design states "Eligibility filtering applied to TRAIN split ONLY — Val 
+and Test have no filtering." User states: "This is scientifically unacceptable for 
+ground-truth evaluation."
+
+CORRECTION: Define one consistent ground-truth eligibility contract for TRAIN, VAL, 
+and TEST. A sample must not enter evaluation unless ALL of the following are established:
+
+| Check | TRAIN | VAL | TEST |
+|---|---|---|---|
+| Physical image identity established | REQUIRED | REQUIRED | REQUIRED |
+| Source-image mapping established | REQUIRED | REQUIRED | REQUIRED |
+| Annotation provenance documented | REQUIRED | REQUIRED | REQUIRED |
+| Clinical reviewer decision authenticated | REQUIRED | REQUIRED | REQUIRED |
+| Lesion annotation valid (including empty mask for confirmed-negative) | REQUIRED | REQUIRED | REQUIRED |
+| Uncertainty mask exists and has valid semantics | REQUIRED | REQUIRED | REQUIRED |
+| QC and adjudication passed | REQUIRED | REQUIRED | REQUIRED |
+
+EXCLUDED SAMPLES: Never silently skip or treat missing masks as empty. Excluded samples 
+are tracked by exclusion reason and reported in audit summary. If an excluded sample 
+would have been eligible after review, record: sample_id, exclusion_reason, status="pending_review".
+
+REPORTING: For each split, report: n_total, n_eligible, n_excluded_by_reason, 
+exclusion_reason_distribution. Do not report n_eligible if uncertain_mask missing — 
+report n_pending_uncertain_mask instead.
+
+--------------------------------------------------------------------------------
+2. Confirmed-negative training samples
+--------------------------------------------------------------------------------
+CURRENT PROBLEM: Current TRAIN eligibility only accepts `confirmed_lesion`. No path for 
+confirmed_negative.
+
+CORRECTION: Define separate eligibility paths. A binary segmentation training dataset 
+requires BOTH positive and negative samples:
+
+CONFIRMED LESION PATH:
+- Physical image identity established ✓
+- Source-image mapping established ✓
+- Expert lesion polygon (caries_lesion_polygon) drawn and documented ✓
+- Uncertainty mask {physical_image_id}_uncertain_mask.png exists ✓
+- Uncertainty mask has valid values (0 and/or 255) ✓
+- n_valid_pixels = count of pixels where uncertain_mask == 0 (certain pixels) ✓
+- Reviewer decision = confirmed_lesion AND reviewer_id authenticated (≠ "unknown") ✓
+- QC/adjudication passed ✓
+- LESION MASK: binary, same dimensions as radiograph, lesion pixels = 1, background = 0
+- Training contribution: positive sample; valid_mask = (uncertain_mask == 0); model learns 
+  to segment lesion regions
+
+CONFIRMED NEGATIVE PATH:
+- Physical image identity established ✓
+- Source-image mapping established ✓
+- Expert review confirms ABSENCE of caries lesion on raw radiograph ✓
+- Reviewer decision = confirmed_negative AND reviewer_id authenticated (≠ "unknown") ✓
+- NO lesion polygon drawn (or lesion_polygon with 0 foreground pixels) ✓
+- Lesion mask: legitimately empty (all pixels 0) — dimensions match radiograph ✓
+- Uncertainty mask: may or may not exist; if present, must have valid semantics
+  But: "A missing mask must never be interpreted as a confirmed-negative empty mask"
+- If uncertainty mask missing: sample INELIGIBLE for training (not interpretable as 
+  confirmed-negative); must be flagged "missing_uncertain_mask"
+- Training contribution: negative sample; mask = all zeros; model learns to output 
+  background for negative cases
+- Critical: confirmed_negative samples provide the negative class boundary for binary 
+  segmentation training
+
+UNCERTAIN PATH:
+- Reviewer decision = uncertain OR requires_expert_review
+- INELIGIBLE for ordinary binary ground-truth training or evaluation until adjudicated
+- Must be sent for second-reviewer QA or expert adjudication
+- Cannot be counted as either positive or negative until resolved
+
+REQUIRES EXPERT REVIEW PATH:
+- Reviewer decision = requires_expert_review
+- INELIGIBLE for training/evaluation until expert completes review
+- Sent for expert assessment; eligibility re-evaluated after decision
+
+PENDING REVIEW PATH:
+- Initial state, no decision recorded
+- INELIGIBLE for training/evaluation
+- Reviewer must submit decision via API; eligibility re-evaluated after decision
+
+POSITIVE/NEGATIVE CONTRIBUTION TO TRAINING:
+- Batch contains both confirmed_lesion and confirmed_negative samples
+- Model learns: lesion region segmentation (from positives) + background/non-lesregion 
+  discrimination (from negatives)
+- Loss: Approach A masked BCE with valid_mask = (uncertain_mask == 0) for positives;
+  for confirmed_negative: valid_mask = all ones (all pixels may supervise, but target = 0)
+- If n_valid_pixels == 0 for a positive batch: skip batch, no optimizer step (per train_one_epoch)
+- If all samples in batch are confirmed_negative: compute loss against zero target; 
+  gradient flow depends on loss function behavior
+
+--------------------------------------------------------------------------------
+3. Uncertainty-mask semantics (Exact specification)
+--------------------------------------------------------------------------------
+CURRENT PROBLEM: Design needs exact pixel value meaning, formulas, validation behavior.
+
+CORRECTION: Specify exact uncertainty-mask semantics, consistent with P4 Approach A:
+
+PIXEL VALUE MEANING:
+- uncertain_mask pixel values: {0, 255} only (no other values allowed)
+- Pixel value 0 = "certain/valid" — pixel may supervise lesion training
+- Pixel value 255 = "uncertain/ignored" — pixel excluded from supervision
+- Any other value (e.g., 128, 100, etc.): INVALID; sample excluded, reason="invalid_uncertain_mask"
+
+EXACT FORMULAS:
+- valid_pixels = count of pixels where uncertain_mask == 0
+  i.e., valid_mask = (uncertain_mask == 0) [exactly as Approach A specifies]
+- uncertain_pixels = count of pixels where uncertain_mask == 255
+- n_valid_pixels = valid_pixels (as tracked in training loop)
+- n_uncertain_pixels = uncertain_pixels
+- total_pixels = height × width (must match source radiograph dimensions)
+
+REQUIRED DIMENSIONS AND ALIGNMENT:
+- uncertain_mask dimensions MUST match source radiograph dimensions exactly (e.g., 2000×942)
+- Alignment: pixel-for-pixel correspondence with source radiograph and lesion mask
+- If dimensions mismatch: sample INELIGIBLE; reason="dimension_mismatch"
+
+ALLOWED VALUES AND VALIDATION BEHAVIOR:
+- Only 0 and 255 allowed per-pixel
+- Entire mask validated before sample inclusion
+- If any pixel has value ∉ {0, 255}: entire sample excluded, reason="invalid_uncertain_mask"
+
+MEANING OF N_VALID_PIXELS:
+- n_valid_pixels = number of supervisable pixels = count(uncertain_mask == 0)
+- If n_valid_pixels > 0: batch proceeds; loss normalized by n_valid_pixels
+- If n_valid_pixels == 0: batch skipped entirely; no optimizer step (per train_one_epoch line 198-216)
+- n_valid_pixels = 0 does NOT mean "confirmed-negative"; it means "no certain pixels 
+  to supervise"; sample is excluded from that batch
+
+BEHAVIOR WHEN ALL PIXELS ARE UNCERTAIN:
+- uncertain_mask has value 255 for every pixel
+- n_valid_pixels = 0
+- Batch skipped entirely; no optimizer step
+- Sample tracked: n_batches_skipped_all_uncertain++
+- Does NOT count as a valid training step
+
+BEHAVIOR WHEN UNCERTAINTY MASK IS MISSING OR MALFORMED:
+- Missing file (not on filesystem): INELIGIBLE for training; reason="missing_uncertain_mask"
+  — ValueError raised; sample excluded from batch
+- Malformed (cv2.imread returns None, or dimensions mismatch, or values ∉ {0, 255}): 
+  INELIGIBLE; reason="invalid_uncertain_mask"
+  — ValueError raised; sample excluded from batch
+- NEVER interpret missing/malformed mask as confirmed-negative empty mask
+- "A missing mask must never be interpreted as a confirmed-negative empty mask"
+
+--------------------------------------------------------------------------------
+4. Physical-image count reconciliation
+--------------------------------------------------------------------------------
+CURRENT PROBLEM: Design needs rigorous reconciliation of Children's vs Pediatric vs 
+341 manifest physical images.
+
+CORRECTION: Report physical-image accounting with evidence.
+
+CHILDREN'S DATASET:
+- manifest rows: 193 (all_splits.csv)
+- unique physical radiographs (by SHA-256): 100
+- Why 100 not 193: 193 rows contain 100 unique source images, with 93 having 
+  supplemental duplicate representations; within Children's: 70 Train + 30 Test, 
+  but 28/30 test images are duplicates of train images (93.3% within-split leakage 
+  per DATASET_AUDIT.md — though this is train/test LEAKAGE within same dataset, 
+  not cross-dataset)
+- Actually: DATASET_AUDIT.md states "Children's Test Set Contamination (93.3% Leakage): 
+  28 out of 30 images in Children's.../Test/images are exact duplicates of images in 
+  Children's.../Train images. Only 2 test images are unique."
+- So within Children's: 70 unique Train images + 2 unique Test images = 72 unique 
+  physical radiographs (but this conflicts with the 100 cross-dataset number)
+
+Wait, let me re-examine. From Phase 3A investigation:
+- Children's: 100 unique SHA-256 hashes (70 Train + 30 Test, but all 100 are unique 
+  SHA-256 hashes — the "93.3% leakage" is about train/test SPLIT leakage within 
+  Children's, not about unique count)
+- Actually, let me check: from the DATASET_AUDIT.md, Children's has 193 rows in 
+  all_splits.csv, but only 100 unique physical images (the other 93 are supplemental)
+
+Let me be precise from the investigations:
+
+CHILDREN'S DATASET (from all investigations):
+- all_splits.csv rows: 193
+- But: "Children's dataset: 193 high-resolution pediatric dental panoramic radiographs" 
+  (PROJECT_DOCUMENTATION.md §3.1)
+- However: DATASET_AUDIT.md says Children's has Train (70) + Test (30) + Supplemental (93) 
+  = 193 total scans
+- The 193 refers to 193 SCANS/IMAGES, but SHA-256 hashing reveals 100 unique physical 
+  radiographs (787 cross-split/cross-folder duplicates across the entire 3,187-image collection)
+- Actually from Phase 3A: Children's images = 100 unique SHA-256 hashes; Pediatric = 100 
+  unique SHA-256 hashes; 100/100 SHA-256 matches between them
+
+Let me use the verified numbers from Phase 3A:
+- Children's: 100 unique SHA-256 hashes across 193 rows (some rows reference same physical image)
+- Pediatric: 100 unique SHA-256 hashes across 100 manifest rows (70 Train + 30 Test)
+- 100 exact SHA-256 matches across the two datasets (each Children's physical image has 
+  exact SHA-256 match in Pediatric)
+- Unique physical radiographs in combined union: 100 (since same 100 images in both, 
+  the union is 100, not 200)
+
+PEDESTRIAN DISEASE DETECTION DATASET:
+- manifest rows: 100 (70 Train + 30 Test, as per PROJECT_DOCUMENTATION.md §3.1, but actually 
+  the "Pediatric dental disease detection dataset" has 100 source images)
+- Wait, need to verify. From DATASET_AUDIT.md: "Pediatric disease detection: Train (70 
+  images), Test (30 images)." And "The Pediatric dataset (Train 70, Test 30) uses the 
+  exact same 100 images as the Children's dataset, duplicating the 28/30 test set leakage."
+- So: 100 physical images in Pediatric dataset, same 100 as Children's
+
+341 MANIFEST ROWS RELATIONSHIP:
+- candidate_caries_manifest.csv: 341 rows
+- 314 dental_caries + 27 negative_control
+- All 314 dental_caries have blank pixel_mask_path
+- 27 negative_control have annotation_status=confirmed_negative_candidate
+- The 341 manifest rows reference source images from "Pediatric dental disease detection 
+  dataset" which contains 100 unique physical radiographs
+- How 341 rows map to 100 physical images: 55 duplicate SHA-256 hashes within the 341-row 
+  manifest (multi-row groups sharing the same source image, from earlier investigation: 55 
+  duplicate hashes within 341-row; 28 groups in Train, 7 in Val, 20 in Test)
+- Each unique source image (by SHA-256) may have multiple candidate annotations (different 
+  image_ids, different candidate severities, different review statuses)
+- The 100 source images are the same physical radiographs that appear in both Children's 
+  and Pediatric datasets
+- The 341 manifest is a SEPARATE structure — it does NOT contain the 193-row Children's 
+  data rows, nor the 178 _caries_mask.png files
+- The 341 rows have image_ids like "ped_Train_cate1_000_caries_01" which are DIFFERENT 
+  from the Children's UniqueIds like "train_cate1_000" and the Pediatric filenames like 
+  "cate1_000.png"
+
+RECONCILIATION METHOD:
+1. Compute SHA-256 of each raw radiograph file in each dataset
+2. Group by SHA-256 → physical_image_id
+3. Count unique physical_image_ids per dataset
+4. Cross-dataset: intersect SHA-256 sets → number of shared physical images
+5. Within-dataset duplicates: rows/records per physical_image_id
+
+EVIDENCE SUMMARY:
+- Children's: 193 rows in all_splits.csv → 100 unique physical radiographs (SHA-256)
+- Pediatric: 100 manifest rows (100 source images) → 100 unique physical radiographs (SHA-256)
+- Cross-dataset SHA-256 matches: 100/100 (every Children's physical image has exact 
+  SHA-256 match in Pediatric, and vice versa)
+- Combined union unique physical radiographs: 100 (not 200, because same 100 images in both)
+- 341 manifest rows: reference 100 unique source physical images (but with 55 duplicate 
+  SHA-256 hash groups, meaning 341 - 55 = 286? No, 55 duplicate hashes means 341 rows 
+  but fewer unique SHA-256 values; exact count: from earlier investigation, 55 duplicate 
+  hashes within 341-row, meaning number of unique SHA-256 = 341 - 55 = 286? Actually need 
+  to be careful: "55 duplicate hashes within 341-row" could mean 55 hashes that appear 
+  more than once, or 55 additional rows beyond the first occurrence. From earlier: "55 
+  duplicate hashes within 341-row (multi-row groups sharing source image)" — this means 
+  there are groups of rows sharing the same SHA-256. The number of unique SHA-256 values 
+  in the 341-row manifest needs to be computed. From earlier fresh_audit_1.py: "No 
+  duplicate hashes within 193-row; 55 duplicate hashes within 341-row (multi-row groups 
+  sharing source image)" — this means 55 hashes that are duplicated, i.e., appear in 
+  multiple rows. If there are U unique hashes and 55 are duplicated (appear in >1 row), 
+  then total rows = U + (additional rows from duplicates). Actually, if 55 hashes are 
+  duplicated, and each duplicated hash appears in at least 2 rows, the minimum unique 
+  count is 341 - 55 = 286 (if each of the 55 duplicated hashes appears in exactly 2 rows, 
+  adding 55 extra rows beyond the unique count). But this is approximate without the exact 
+  grouping.
+
+- Actually, from earlier: "55 multi-row groups within 341-row dataset (from earlier 
+  investigation): Train: 28 groups, Val: 7 groups, Test: 20 groups" — these 55 groups 
+  are sets of rows sharing the same source image (SHA-256). Each group has ≥2 rows. 
+  So: number of unique SHA-256 = 341 - sum(group_size - 1 for each of 55 groups).
+
+- The 341 manifest rows reference source images from the "Pediatric dental disease 
+  detection dataset" which has 100 unique physical radiographs. The 341 rows are 55 
+  candidate annotations per source image on average (341/100 ≈ 3.4, but with 55 groups 
+  of duplicates, the distribution is: some images have 1 annotation, some have multiple).
+
+- KEY: The 341 manifest is a SEPARATE annotation structure from the 193-row Children's 
+  dataset and the 178 _caries_mask.png files. The 100 shared physical images link all 
+  three, but the row counts and structures are different.
+
+- The 314 dental_cares in the 341 manifest all have blank pixel_mask_path — this is a 
+  structural gap, not a count of unique images.
+
+--------------------------------------------------------------------------------
+5. Dual-reviewer QA operational
+--------------------------------------------------------------------------------
+CURRENT PROBLEM: Design has 20% dual-reviewer requirement from CLINICAL_ANNOTATION_ 
+PROTOCOL.md §4 but needs operational definition.
+
+CORRECTION: Define dual-reviewer QA protocol.
+
+20% SAMPLE SELECTION:
+- Stratified by: class (confirmed_lesion vs confirmed_negative vs uncertain), 
+  source dataset (Children's vs Pediatric), and annotation difficulty (lesion area, 
+  boundary ambiguity)
+- NOT simple random sample; ensures each class represented proportionally
+- Selection: after expert initial review, flag 20% of samples for second-reviewer QA;
+  use deterministic pseudorandom with seed based on physical_image_id for reproducibility
+
+REVIEWER BLINDING:
+- Reviewer 2 is blind to Reviewer 1's decision during their evaluation
+- After both decisions recorded, comparisons made in adjudication phase
+- Not double-blinding in clinical sense; but reviewer identity concealed during 
+  second pass
+
+AGREEMENT MEASURES:
+- For lesion segmentation: Dice coefficient, IoU between the two lesion polygons/masks
+- For review decisions: exact match (both confirmed_lesion, both confirmed_negative, 
+  both uncertain, etc.); partial agreement (e.g., one confirmed_lesion, one uncertain)
+- Pre-defined thresholds: Dice ≥ 0.70 OR exact decision match → sample accepted 
+  (this threshold REQUIRES qualified dental expert approval)
+- Dice < 0.70 AND no exact decision match → sample escalated to adjudication
+
+DISAGREEMENT ESCALATION AND ADJUDICATION:
+- Step 1: Second reviewer evaluates same sample independently
+- Step 2: Compare decisions and masks
+- Step 3: If agreement (Dice ≥ threshold OR exact decision match): sample accepted 
+  with both reviewer_ids recorded
+- Step 4: If disagreement: third expert reviewer (adjudicator) evaluates same sample
+- Step 5: Adjudicator's decision is final; all three reviewer_ids recorded
+- Step 6: If even adjudicator cannot resolve: sample flagged "requires_expert_review" 
+  indefinitely; tracked in audit; not included in training until resolved
+
+SAMPLE ACCEPTANCE BEFORE ADJUDICATION:
+- NO: sample may NOT be included in training or evaluation until QA agreement is 
+  reached or adjudication complete
+- Exception: initial expert review gets sample into "pending_QA" state; eligible for 
+  second-reviewer QA but not for training until QA passed
+
+THRESHOLDS REQUIRING EXPERT APPROVAL:
+- Dice acceptance threshold (e.g., ≥ 0.70, ≥ 0.80, etc.)
+- Percentage of samples requiring adjudication before acceptable
+- These MUST be determined by qualified dental expert; not invented in design
+
+--------------------------------------------------------------------------------
+6. Corrected 178-mask quarantine design
+--------------------------------------------------------------------------------
+CURRENT PROBLEM: Design needs explicit clarification that mask comparisons don't establish 
+identity.
+
+CORRECTION: Keep all 178 masks quarantined unless exact source radiograph and annotation 
+provenance established.
+
+CLARIFICATIONS:
+- Mask-to-mask SHA-256 comparison: Does NOT establish mask-to-radiograph identity. 
+  Two masks with same SHA-256 could be from different radiographs (collision unlikely 
+  but possible); more importantly, same SHA-256 only proves same file, not that either 
+  is a correct lesion annotation.
+- Matching mask to source image by dimensions (2000×942) or visual plausibility: 
+  INSUFFICIENT. All 178 masks are 2000×942; visual similarity to radiograph cannot 
+  be assessed without annotated ground truth.
+- SHA-256 equality between two masks: NOT proof that either is a correct lesion 
+  annotation. Masks could be duplicates of different provenance; or both could be 
+  incorrect/autogenerated.
+- EXPERT REVIEW REQUIRED: Before any mask acceptance, qualified dental expert must:
+  a) Trace lesion polygon on source radiograph (caries_lesion_polygon)
+  b) Compare to the mask content
+  c) Document provenance (who created mask, when, why, what it represents)
+  d) Record reviewer decision (confirmed_lesion, confirmed_negative, uncertain, etc.)
+  e) Authenticate reviewer_id (≠ "unknown")
+
+QUARANTINE TIERS (re-stated):
+- TIER 0 (Unmapped): Mask in caries_masks/; no documented mapping; 
+  classification: UNMAPPED; action: keep quarantined; DO NOT use for training
+- TIER 1 (Filename candidate): Mask basename matches pattern; no SHA-256 identity; 
+  classification: FILENAME_CANDIDATE (unreliable); action: keep quarantined; 
+  DO NOT use for training
+- TIER 2 (SHA-256 to source radiograph): Mask SHA-256 matches raw radiograph SHA-256; 
+  physical identity established; but: mask provenance NOT established; classification: 
+  SHARED_SOURCE; action: map to physical_image_id in registry, but STILL requires 
+  expert annotation review before training use
+- TIER 3 (Expert-verified lesion mask): Mask documented as expert-traced 
+  caries_lesion_polygon; reviewer decision = confirmed_lesion with authenticated 
+  reviewer_id; uncertainty mask exists with valid values; classification: VERIFIED 
+  LESION MASK; action: eligible for training if all other checks pass
+
+QUARANTINE RULE: NO mask may be removed from quarantine and included in training 
+unless it has reached TIER 3 via qualified dental expert review documentation.
+
+--------------------------------------------------------------------------------
+7. DELIVERABLE: CORRECTED DESIGN
+--------------------------------------------------------------------------------
+
+The corrected design is presented in the updated document structure below. All 
+claims are labeled Evidence-backed, Proposed, or Requires expert/user approval.
+
+UPDATED DESIGN DOCUMENT: P2_PHASE4_DESIGN.txt should be versioned with these 
+corrections applied. Alternatively, this P2_PHASE4A_CORRECTION.txt document may 
+serve as the correction layer.
+
+DECISIONS REQUIRING USER/EXPERT APPROVAL (final list):
+1. Accept the corrected eligibility matrix for TRAIN/VAL/TEST (Section 1)
+2. Accept the confirmed_lesion + confirmed_negative dual-path training design 
+   (Section 2)
+3. Accept the exact uncertainty-mask semantics with validation behavior 
+   (Section 3)
+4. Accept the physical-image count reconciliation evidence (Section 4)
+5. Accept the dual-reviewer QA protocol with adjudication procedure 
+   (Section 5)
+6. Accept the corrected 178-mask quarantine rules (Section 6)
+7. Determine Dice acceptance threshold for dual-reviewer QA (requires dental expert)
+8. Approve phased implementation plan go/no-go gates (requires user)
+9. Authorize engagement of qualified dental experts for annotation and review
+   (requires user approval and external coordination)
+
+REMAINING BLOCKERS (cannot resolve without expert/user input):
+- Zero clinically verified masks exist — cannot declare any sample ground truth without 
+  expert annotation
+- reviewer_id="unknown" throughout — no authenticated infrastructure; cannot claim 
+  reviewer decisions are validated
+- No {unique_id}_uncertain_mask.png files exist — Approach A masked BCE cannot run 
+  without creation workflow
+- 178 _caries_mask.png files have no established source-image mapping or provenance — 
+  quarantine until expert review
+- 193-row Children's dataset contains _pseudo masks (tooth/crown), NOT verified lesion 
+  masks — using for lesion training is misclassification
+- 341-row manifest blank pixel_mask_path for all 314 dental_cares — structural gap 
+  for Approach A uncertain_mask requirement
+- No source dataset documentation (URL, version, publisher) — cannot recover original 
+  dataset metadata or verify image origins
+- Annotation workflow had only candidate bboxes, no lesion polygons — new expert review 
+  must trace actual lesion polygons; old bboxes are NOT ground truth
+- Limited sample size (100 unique physical images after SHA-256 dedup) — does not 
+  justify weakening identity controls
+
+IMPLEMENTATION STATUS: STOPPED. No code changes, no dataset modifications, no training 
+authorization until all expert approvals and user approvals are obtained.
+
+================================================================================
+END OF P2 PHASE 4A CORRECTION REPORT
+================================================================================
+
+Safety confirmation: Read-only only. No files modified in original project. 
+Correction document created as new file. All design decisions labeled 
+Evidence-backed / Proposed / Requires expert/user approval.
+
+Wait for explicit user approval before any implementation.

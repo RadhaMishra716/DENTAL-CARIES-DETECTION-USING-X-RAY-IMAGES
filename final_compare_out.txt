@@ -1,0 +1,7 @@
+Traceback (most recent call last):
+  File "C:\Users\sonam\OneDrive\Desktop\DCD\final_compare.py", line 41, in <module>
+    group_stats.sort(key=lambda x: (-x['group_size'], os.path.basename(x['abs_path'])))
+  File "C:\Users\sonam\OneDrive\Desktop\DCD\final_compare.py", line 41, in <lambda>
+    group_stats.sort(key=lambda x: (-x['group_size'], os.path.basename(x['abs_path'])))
+                                                                       ~^^^^^^^^^^^^
+KeyError: 'abs_path'

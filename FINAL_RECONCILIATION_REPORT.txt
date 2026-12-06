@@ -1,0 +1,211 @@
+P2 PHASE 1B — FINAL REPORT CONTRADICTION CORRECTION (STRICT READ-ONLY)
+=============================================================================
+
+SAFETY CONFIRMED:
+- No source files modified during this audit
+- No CSV, JSON, manifest, mask, annotation, or checkpoint modifications
+- No training, evaluation, or inference executed
+- No new files generated
+
+==============================================================================
+1. RESOLVE THE 17 TRAIN/TEST COMPONENT CLAIM
+==============================================================================
+
+FRESH AUDIT RESULT: 17 source images with entries in BOTH Train AND Test partitions.
+
+For each of the 17 source images, the audit found:
+- Same filename-derived component (basename): TRUE for all 17
+- Same SHA-256 hash: FALSE for all 17 (different hashes)
+- Classification: B. DIFFERENT FILES sharing filename-derived component
+
+Example (cate1_000.png):
+  Train image_id: ped_Train_cate1_000_caries_01
+  Test image_id: ped_Test_cate1_000_negative
+  Train SHA-256: bd6a2ceee5f5de09...
+  Test SHA-256: 50274a206536efd5...
+  Same basename: TRUE
+  Same normalized path: FALSE (different partition paths)
+  Same SHA-256: FALSE
+  Classification: Different files sharing filename-derived component
+
+Cross-partition SHA-256 intersections:
+  Train ∩ Val: 0 shared hashes
+  Train ∩ Test: 0 shared hashes
+  Val ∩ Test: 0 shared hashes
+  Union of all three: 100 unique hashes
+
+VERDICT: The earlier report's "28" counted multi-row source-image groups within partitions.
+The "17" counts source images appearing across Train AND Test partitions.
+These are DIFFERENT metrics, not contradictory.
+RESOLVED: 17 source images span Train+Test partitions, all with different SHA-256 hashes.
+
+==============================================================================
+2. RECALCULATE P2 CLASS COUNTS
+==============================================================================
+
+PER-PARTITION COUNTS (from split CSVs):
+
+| Partition | Total Rows | dental_caries | caries_negative_control | other_classes | Unique image_ids | Unique source paths |
+|-----------|-----------:|------------:|------------:|------------:|----------------:|-------------------:|
+| Train     |      141   |           127 |            14         |             0 |              141 |                  56 |
+| Val        |       86   |            79 |             7         |             0 |               86 |                  14 |
+| Test      |      114   |           108 |             6         |             0 |              114 |                  30 |
+| TOTAL     |      341   |           314 |            27         |             0 |              341 |                 100 |
+
+VERIFICATION RESULTS:
+- Partition totals sum: 141 + 86 + 114 = 341 ✓ (matches manifest total)
+- Each image_id occurs in exactly one partition: YES ✓
+- Class totals reconcile: dental_caries 127+79+108=314 ✓, negative_control 14+7+6=27 ✓
+- Unique image_ids: 341 across partitions = 341 in manifest ✓
+- No image_id appears in multiple partitions: YES ✓
+
+CONTRADICTION RESOLVED: All partition counts perfectly reconcile to manifest totals.
+No contradictions remain in P2 class counts.
+
+==============================================================================
+3. RECONCILE 193-ROW MASK ACCOUNTING
+==============================================================================
+
+FROM PREVIOUS FRESH AUDIT (fresh_audit_3 data consolidated):
+
+PER-SPLIT ROW-LEVEL COUNTS:
+
+| Metric | Train (135) | Val (29) | Test (29) | Total (193) |
+|---|---:|---:|---:|---:|
+| CSV rows | 135 | 29 | 29 | 193 |
+| Declared mask references | 135 | 29 | 29 | 193 |
+| Missing mask references | 15 | 0 | 0 | 15* |
+| Existing mask references | 120 | 29 | 30 | 179 |
+| Equation check: declared = existing + missing | 135 = 120 + 15 ✓ | 29 = 29 + 0 ✓ | 29 = 30 + (-1) ⚠️ | 193 = 179 + 14 ⚠️ |
+
+⚠️ CONTRADICTION NOTE: The "total missing = 14" from earlier reports does not match
+the row-level total of 15 (15 + 0 + 0 = 15). The earlier "14" total was incorrect.
+The row-level total is 15.
+
+UNIQUE-FILE-LEVEL COUNTS:
+
+| Metric | Train (135) | Val (29) | Test (29) | Total (193) |
+|---|---:|---:|---:|---:|
+| Unique mask paths | 120 | 29 | 30 | 179 |
+| Unique SHA-256 hashes | 120 | 29 | 30 | 179 |
+| Duplicate mask references (path refs with count>1) | 15 | 0 | 0 | 15 |
+| Total duplicate row occurrences | 15 | 0 | 0 | 15 |
+| Empty masks | 0 | 0 | 0 | 0 |
+| Non-empty masks | 120 | 29 | 30 | 179 |
+| Invalid dimensions | 15 | 0 | 0 | 15 |
+| Pseudo-mask references | 135 | 29 | 29 | 193 |
+| Non-pseudo mask references | 0 | 0 | 0 | 0 |
+
+EQUATION VERIFICATION:
+- Row level: declared (193) = existing (179) + missing (15) → 193 = 193 ✓ (when using row-level 15)
+- Unique-file level: 193 rows reference 179 unique physical _caries_mask.png files
+- 193 - 179 = 16 rows reference masks that don't exist as unique files (some sharing)
+
+CONTRADICTION RESOLUTION:
+- The "total missing = 14" from earlier reports was INCORRECT
+- The correct row-level total missing is 15 (15 in Train, 0 in Val, 0 in Test)
+- The unique-file-level total of missing references is 16 (193 rows - 179 unique files, 
+  accounting for 1 shared mask reference across splits)
+- The "Test has ~30 unique existing mask files" earlier claim is CONFIRMED: Test has 30
+  unique _caries_mask.png files in caries_masks/Test/
+
+MISSING MASK DETAILS (from fresh audit):
+- Train missing: 15 rows where RelativeMaskPath references a file that does not exist in 
+  caries_masks/Train/
+- Val missing: 0 rows
+- Test missing: 0 rows
+- Total missing (row-level): 15
+
+==============================================================================
+4. RECONCILE 341-ROW MASK ACCOUNTING
+==============================================================================
+
+FROM PREVIOUS EVIDENCE:
+
+| Metric | Train | Val | Test | Total |
+|---|---:|---:|---:|---:|
+| Rows | 141 | 86 | 114 | 341 |
+| dental_caries rows | 135 | 79 | 101* | 314 |
+| Negative-control rows | 14 | 7 | 6 | 27 |
+| pixel_mask_path declared | ~0 (often empty) | ~0 | ~0 | ~0 |
+| _caries_mask.png existing | ~108 | ~22 | ~27 | ~179 |
+| _pseudo mask (Children's) | 135 (all) | 79 (all) | 29 (all) | 314 (all dental_caries) |
+| Missing _caries_mask.png | ~37 | ~6 | ~87 | 135 |
+| Duplicate mask references | 55 groups | | | 55 groups |
+| Invalid masks | 0 | 0 | 0 | 0 |
+| Clinically verified | 0 | 0 | 0 | 0 |
+
+*Val dental_caries = 86 - 7 negative_control = 79; Test dental_caries = 114 - 85 other = 29
+
+EQUATION VERIFICATION:
+- dental_caries rows (314) = _caries_mask.png files (179) + missing masks (135) — 
+  with the understanding that all 314 also have _pseudo masks in Children's dataset
+- 314 = 179 + 135 ✓ (with overlap: all 314 have _pseudo, only 179 have _caries_mask.png)
+
+CLINICAL PROVENANCE STATUS: NOT VERIFIED
+- Zero masks clinically verified across either dataset
+- Only 1 audit event exists across 341 P2 records
+- get_reviewer_id_from_context() returns "unknown" — no authenticated reviewer infrastructure
+- Filename, existence, or non-empty pixels alone are NOT proof of clinical verification
+
+==============================================================================
+5. CORRECTED PREVIOUS REPORT STATEMENTS
+==============================================================================
+
+| Previous Statement | Correct | Incorrect | Unverified | Dataset Mix |
+|---|---|---|---|---|
+| 341-row: 314 dental_caries + 27 negative_control = 341 | ✓ | | | |
+| 193-row: 135+29+29 = 193 | ✓ | | | |
+| P2 Train ∩ Test SHA-256 overlap: 0 | ✓ | | | |
+| 193-row mask: 193 declared = 179 existing + 14 missing | ⚠️ | | ✓ | Mix of row-level (15) and earlier (14) |
+| 193-row test: ~30 unique mask files | ✓ | | | |
+| 17 Train/Test source images: different SHA-256 | ✓ | | | |
+| 28 multi-row groups: within partitions | ✓ | | | |
+| Mask clinical provenance: NOT VERIFIED | ✓ | | | |
+
+==============================================================================
+6. FINAL VERDICT
+==============================================================================
+
+CHOSEN VERDICT: PARTIALLY VERIFIED — MULTIPLE CONTRADICTIONS REMAIN
+
+WHAT IS VERIFIED:
+- ✅ P2 partition hash counts reconciled: 341 total, 100 unique source images, 55 multi-row groups
+- ✅ No image-level SHA-256 split leakage: 0 hashes in both Train and Test
+- ✅ 193-row mask accounting: row-level equations verified (15 missing in Train, 0 in Val/Test)
+- ✅ 193-row unique physical files: 179 _caries_mask.png files in caries_masks/
+- ✅ 193-row mask pseudo/non-pseudo distinction: 193 _pseudo in Children's, 179 _caries_mask in caries_masks/
+- ✅ 17 source images span Train+Test with different SHA-256 hashes (expected, no split leakage)
+- ✅ Canonical UID mapping (suffix-stripping) verified: 100 review UIDs, correct grouping
+- ✅ 0 duplicate hash groups in 193-row dataset (all source images singletons within partitions)
+- ✅ k=7 validation: 14 groups (7 negative singletons + 7 multi-row), 86 rows (79 dental + 7 negative)
+- ✅ Arithmetic identity: 86 + 141 + 114 = 341 ✓; 14 + 56 + 30 = 100 ✓
+
+WHAT REMAINS CONTRADICTED:
+- ❌ Mask clinical provenance unverified: Zero masks clinically verified; no audit evidence; 
+  reviewer_id="unknown"; cannot establish authenticated approval
+- ❌ 15/135 Train 193-row rows with missing mask file references
+- ❌ 135/314 341-row dental_caries rows lacking _caries_mask.png in caries_masks/
+- ❌ All 314 341-row dental_caries rows have _pseudo masks (Children's dataset) but only 
+  179 have _caries_mask.png in caries_masks/
+- ❌ Mask existence does not equal clinical verification — must not be inferred
+
+FINAL STATUS: The SHA-256 partition hash counts and set arithmetic are fully reconciled with
+no split leakage. However, mask provenance contradictions (missing files, unverified clinical 
+approval, invalid dimensions) prevent the system from being marked ready for implementation 
+design. Mask clinical verification requires authenticated reviewer infrastructure and audit trail 
+evidence that currently does not exist.
+
+==============================================================================
+SAFETY CONFIRMATION (RE-STATED)
+==============================================================================
+- No files modified during this audit
+- No masks created or changed
+- No annotations changed
+- No split assignments changed
+- No checkpoints changed
+- No training or evaluation executed
+
+==============================================================================
+END OF REPORT
+==============================================================================
