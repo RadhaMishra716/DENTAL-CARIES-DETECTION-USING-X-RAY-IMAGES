@@ -30,6 +30,17 @@ from annotation_pipeline.manifest import (
 )
 from annotation_pipeline.validator import validate_submitted_mask, MAX_LESION_AREA_PCT, SOFT_WARNING_PCT
 
+import pytest
+
+# These two tests check the real Pediatric dataset, which is not stored in the
+# repository. They run when the dataset folder is present next to the code.
+requires_local_dataset = pytest.mark.skipif(
+    not (root_dir / "Dental dataset" / "Pediatric dental disease detection dataset").is_dir(),
+    reason="needs the real 'Dental dataset' folder next to the repository",
+)
+
+
+@requires_local_dataset
 def test_labelme_parser():
     records = parse_pediatric_labelme(root_dir)
     assert len(records) == 100, f"Expected 100 records, got {len(records)}"
@@ -46,6 +57,7 @@ def test_labelme_parser():
         assert r["image_height"] == 942
         assert r["image_exists"] is True
 
+@requires_local_dataset
 def test_manifest_ground_truth_rule():
     df = build_caries_candidate_manifest(root_dir)
     assert list(df.columns) == MANIFEST_COLUMNS
