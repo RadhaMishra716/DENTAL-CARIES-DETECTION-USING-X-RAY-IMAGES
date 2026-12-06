@@ -58,35 +58,55 @@ md(r"""
 """)
 code(r"""
 DCD_DIR   = '/content/drive/MyDrive/DCD'
-DATA_ROOT = f'{DCD_DIR}/Dental dataset'
+# --- Code: either a zip you uploaded to Drive, or GitHub ---
+CODE_ZIP  = f'{DCD_DIR}/DCD_colab_training.zip'   # the zip from Claude; if missing, code is cloned from GitHub
+REPO_URL  = 'https://github.com/RadhaMishra716/DENTAL-CARIES-DETECTION-USING-X-RAY-IMAGES.git'
+BRANCH    = 'main'          # used only when cloning; use the PR branch name until the PR is merged
+REPO_DIR  = '/content/dcd'
+# --- Data: either the dataset zip on Drive (copied to fast local disk), or the extracted folder on Drive ---
+DATA_ZIP  = f'{DCD_DIR}/Dental dataset.zip'       # if this file exists it is unzipped to /content/data
+DATA_ROOT = f'{DCD_DIR}/Dental dataset'           # used when DATA_ZIP does not exist
+# --- Outputs (new folders; use _v2 etc. for a fresh experiment) ---
 PREP_DIR  = f'{DCD_DIR}/prepared_v1'
 RUNS_DIR  = f'{DCD_DIR}/runs_v1'
-REPO_URL  = 'https://github.com/RadhaMishra716/DENTAL-CARIES-DETECTION-USING-X-RAY-IMAGES.git'
-BRANCH    = 'main'          # use the PR branch name until the PR is merged
-REPO_DIR  = '/content/dcd'
 MASK_SOURCE = 'coco'        # 'coco' (dataset's own lesion polygons), 'folder', or 'caries_masks'
 SEED = 42
 import os; os.makedirs(RUNS_DIR, exist_ok=True)
-print(os.path.isdir(DATA_ROOT), DATA_ROOT)
-""")
-md(r"""
-Get the code. If the repository is **private**, create a GitHub token (Settings > Developer settings > Personal access tokens, read-only *Contents*) and put it in Colab's **Secrets** panel (key icon on the left) as `GITHUB_TOKEN`.
 """)
 code(r"""
-import os, subprocess
-token = None
-try:
-    from google.colab import userdata
-    token = userdata.get('GITHUB_TOKEN')
-except Exception:
-    pass
-url = REPO_URL.replace('https://', f'https://{token}@') if token else REPO_URL
+# Unzip the dataset to local disk (much faster than reading from Drive during training).
+# The original zip on Drive is only read, never changed.
+import os, zipfile
+if os.path.exists(DATA_ZIP):
+    if not os.path.isdir('/content/data'):
+        print('Unzipping', DATA_ZIP, '... (a few minutes for ~1.5 GB)')
+        zipfile.ZipFile(DATA_ZIP).extractall('/content/data')
+    DATA_ROOT = '/content/data'
+print('DATA_ROOT =', DATA_ROOT, '| exists:', os.path.isdir(DATA_ROOT))
+!ls "{DATA_ROOT}" | head
+""")
+md(r"""
+Get the code. If `CODE_ZIP` exists on Drive it is used. Otherwise the code is cloned from GitHub; if the repository is **private**, add a read-only GitHub token to Colab's **Secrets** panel (key icon) as `GITHUB_TOKEN`.
+""")
+code(r"""
+import os, subprocess, zipfile
 if not os.path.isdir(REPO_DIR):
-    subprocess.run(['git', 'clone', '--depth', '1', '--branch', BRANCH, url, REPO_DIR], check=True)
-else:
-    subprocess.run(['git', '-C', REPO_DIR, 'pull'], check=True)
+    if os.path.exists(CODE_ZIP):
+        zipfile.ZipFile(CODE_ZIP).extractall('/content/_code')
+        inner = [d for d in os.listdir('/content/_code') if os.path.isdir(f'/content/_code/{d}')]
+        src = f'/content/_code/{inner[0]}' if len(inner) == 1 else '/content/_code'
+        os.rename(src, REPO_DIR)
+        print('Code from', CODE_ZIP)
+    else:
+        token = None
+        try:
+            from google.colab import userdata
+            token = userdata.get('GITHUB_TOKEN')
+        except Exception:
+            pass
+        url = REPO_URL.replace('https://', f'https://{token}@') if token else REPO_URL
+        subprocess.run(['git', 'clone', '--depth', '1', '--branch', BRANCH, url, REPO_DIR], check=True)
 %cd {REPO_DIR}
-!git log -1 --oneline
 !pip -q install -r requirements.txt
 """)
 code(r"""
