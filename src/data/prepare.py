@@ -118,21 +118,29 @@ def assign_groups(sha: List[str], dh: List[int], max_hamming: int = 4) -> List[s
 # ---------------------------------------------------------------------------
 
 
+def _looks_like_children_caries(name: str) -> bool:
+    n = name.lower()
+    return n == CHILDREN_DIR_NAME.lower() or ("caries" in n and "segmentation" in n and "adult" not in n)
+
+
 def find_children_root(data_root: Path) -> Path:
-    """Locate the Children's dataset folder under ``data_root`` (or return it)."""
+    """Locate the Children's caries segmentation folder under ``data_root``.
+
+    Accepts the name used on the project Drive ("Children's dental caries
+    segmentation dataset") and the figshare package name ("Child Dental Caries
+    Segmentation Dataset"), at any depth.
+    """
     data_root = Path(data_root)
-    if (data_root / CHILDREN_DIR_NAME).is_dir():
-        return data_root / CHILDREN_DIR_NAME
-    if data_root.name == CHILDREN_DIR_NAME:
+    if _looks_like_children_caries(data_root.name):
         return data_root
-    for cand in data_root.rglob("*"):
-        if cand.is_dir() and cand.name.lower() == CHILDREN_DIR_NAME.lower():
-            return cand
-    # Fall back: data_root itself, if it has sub-folders with images/
+    cands = sorted((p for p in data_root.rglob("*") if p.is_dir() and _looks_like_children_caries(p.name)),
+                   key=lambda p: len(p.parts))
+    if cands:
+        return cands[0]
     if any((d / "images").is_dir() for d in data_root.iterdir() if d.is_dir()):
         return data_root
     raise FileNotFoundError(
-        f"Could not find '{CHILDREN_DIR_NAME}' under {data_root}. "
+        f"Could not find the children's caries segmentation folder under {data_root}. "
         f"Pass the folder that contains Train/, Test/ etc."
     )
 

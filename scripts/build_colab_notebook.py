@@ -26,7 +26,7 @@ This notebook runs the whole project in order. Run the cells top to bottom.
 
 | Step | What happens | Changes your data? |
 |---|---|---|
-| 0 | GPU check, mount Drive, get code | No |
+| 0 | GPU check, get code (upload zip) and data (auto-download or upload) | No |
 | 1 | Inventory + leakage-safe split -> `prepared/` folder | No (writes new files only) |
 | 2 | Visual overlay check of image + mask | No |
 | 3 | Overfit sanity check (proves the pipeline can learn) | No |
@@ -47,67 +47,100 @@ md("## 0. Setup\n\nRuntime > Change runtime type > **T4 GPU**. Then run the cell
 code(r"""
 !nvidia-smi --query-gpu=name,memory.total --format=csv || echo "No GPU: Runtime > Change runtime type > T4 GPU"
 """)
-code(r"""
-from google.colab import drive
-drive.mount('/content/drive')
-""")
 md(r"""
-### Paths: edit these if your folders are different
-`DATA_ROOT` must be the folder that contains **`Children's dental caries segmentation dataset`**.
-`PREP_DIR` and `RUNS_DIR` are new folders. Use a new name (for example `_v2`) for a fresh experiment so old results are never overwritten.
+### Settings
+**Code:** `CODE_SOURCE = 'upload'` asks you to pick `DCD_colab_training.zip` from your computer. `'github'` clones the repository instead.
+
+**Data**, pick one with `DATA_SOURCE`:
+* `'figshare'`: downloads the public dataset (Zhang et al., *Scientific Data* 2023, figshare collection 6317013) straight into Colab. Nothing to upload.
+* `'upload'`: you pick your own `Dental dataset.zip` from your computer (slow for 1.5 GB).
+* `'drive'`: reads `Dental dataset.zip` or the `Dental dataset/` folder from your Google Drive.
+
+**Outputs** go to `/content/outputs` and are lost when Colab closes, unless you set `SAVE_TO_DRIVE = True` or download the zip made in the last cell.
 """)
 code(r"""
-DCD_DIR   = '/content/drive/MyDrive/DCD'
-# --- Code: either a zip you uploaded to Drive, or GitHub ---
-CODE_ZIP  = f'{DCD_DIR}/DCD_colab_training.zip'   # the zip from Claude; if missing, code is cloned from GitHub
-REPO_URL  = 'https://github.com/RadhaMishra716/DENTAL-CARIES-DETECTION-USING-X-RAY-IMAGES.git'
-BRANCH    = 'main'          # used only when cloning; use the PR branch name until the PR is merged
-REPO_DIR  = '/content/dcd'
-# --- Data: either the dataset zip on Drive (copied to fast local disk), or the extracted folder on Drive ---
-DATA_ZIP  = f'{DCD_DIR}/Dental dataset.zip'       # if this file exists it is unzipped to /content/data
-DATA_ROOT = f'{DCD_DIR}/Dental dataset'           # used when DATA_ZIP does not exist
-# --- Outputs (new folders; use _v2 etc. for a fresh experiment) ---
-PREP_DIR  = f'{DCD_DIR}/prepared_v1'
-RUNS_DIR  = f'{DCD_DIR}/runs_v1'
-MASK_SOURCE = 'coco'        # 'coco' (dataset's own lesion polygons), 'folder', or 'caries_masks'
+CODE_SOURCE = 'upload'      # 'upload' or 'github'
+DATA_SOURCE = 'figshare'    # 'figshare', 'upload' or 'drive'
+SAVE_TO_DRIVE = False       # True: keep prepared data and runs in MyDrive/DCD
+MASK_SOURCE = 'coco'        # 'coco' (lesion polygons in annotations.json), 'folder', or 'caries_masks'
 SEED = 42
-import os; os.makedirs(RUNS_DIR, exist_ok=True)
+
+REPO_URL = 'https://github.com/RadhaMishra716/DENTAL-CARIES-DETECTION-USING-X-RAY-IMAGES.git'
+BRANCH   = 'main'
+DRIVE_DCD = '/content/drive/MyDrive/DCD'
+FIGSHARE_COLLECTION = 6317013
+
+import os
+REPO_DIR = '/content/dcd'
+DATA_DIR = '/content/data'
+OUT_DIR  = f'{DRIVE_DCD}' if SAVE_TO_DRIVE else '/content/outputs'
+if SAVE_TO_DRIVE or DATA_SOURCE == 'drive':
+    from google.colab import drive; drive.mount('/content/drive')
+PREP_DIR = f'{OUT_DIR}/prepared_v1'
+RUNS_DIR = f'{OUT_DIR}/runs_v1'
+os.makedirs(RUNS_DIR, exist_ok=True); os.makedirs(DATA_DIR, exist_ok=True)
 """)
+md("### Get the code")
 code(r"""
-# Unzip the dataset to local disk (much faster than reading from Drive during training).
-# The original zip on Drive is only read, never changed.
-import os, zipfile
-if os.path.exists(DATA_ZIP):
-    if not os.path.isdir('/content/data'):
-        print('Unzipping', DATA_ZIP, '... (a few minutes for ~1.5 GB)')
-        zipfile.ZipFile(DATA_ZIP).extractall('/content/data')
-    DATA_ROOT = '/content/data'
-print('DATA_ROOT =', DATA_ROOT, '| exists:', os.path.isdir(DATA_ROOT))
-!ls "{DATA_ROOT}" | head
-""")
-md(r"""
-Get the code. If `CODE_ZIP` exists on Drive it is used. Otherwise the code is cloned from GitHub; if the repository is **private**, add a read-only GitHub token to Colab's **Secrets** panel (key icon) as `GITHUB_TOKEN`.
-""")
-code(r"""
-import os, subprocess, zipfile
+import os, zipfile, subprocess, shutil
 if not os.path.isdir(REPO_DIR):
-    if os.path.exists(CODE_ZIP):
-        zipfile.ZipFile(CODE_ZIP).extractall('/content/_code')
+    if CODE_SOURCE == 'upload':
+        from google.colab import files
+        print('Pick DCD_colab_training.zip from your computer')
+        up = files.upload()
+        zipfile.ZipFile(next(iter(up))).extractall('/content/_code')
         inner = [d for d in os.listdir('/content/_code') if os.path.isdir(f'/content/_code/{d}')]
-        src = f'/content/_code/{inner[0]}' if len(inner) == 1 else '/content/_code'
-        os.rename(src, REPO_DIR)
-        print('Code from', CODE_ZIP)
+        shutil.move(f'/content/_code/{inner[0]}' if len(inner) == 1 else '/content/_code', REPO_DIR)
     else:
         token = None
         try:
-            from google.colab import userdata
-            token = userdata.get('GITHUB_TOKEN')
+            from google.colab import userdata; token = userdata.get('GITHUB_TOKEN')
         except Exception:
             pass
         url = REPO_URL.replace('https://', f'https://{token}@') if token else REPO_URL
         subprocess.run(['git', 'clone', '--depth', '1', '--branch', BRANCH, url, REPO_DIR], check=True)
 %cd {REPO_DIR}
 !pip -q install -r requirements.txt
+""")
+md(r"""
+### Get the data
+The figshare option lists every file in the collection with its size before downloading, and unzips archives into `/content/data`. The original archives are kept unchanged.
+""")
+code(r"""
+import os, zipfile, glob, requests
+def _extract_all(folder):
+    for z in glob.glob(f'{folder}/**/*.zip', recursive=True):
+        mark = z + '.extracted'
+        if not os.path.exists(mark):
+            print('unzip', os.path.basename(z)); zipfile.ZipFile(z).extractall(os.path.dirname(z)); open(mark, 'w').close()
+
+if DATA_SOURCE == 'figshare':
+    arts = requests.get(f'https://api.figshare.com/v2/collections/{FIGSHARE_COLLECTION}/articles?page_size=100', timeout=60).json()
+    todo = []
+    for a in arts:
+        for f in requests.get(f"https://api.figshare.com/v2/articles/{a['id']}/files", timeout=60).json():
+            todo.append(f); print(f"{a['title'][:60]:60s} {f['name']:45s} {f['size']/1e6:8.1f} MB")
+    for f in todo:
+        dest = f"{DATA_DIR}/{f['name']}"
+        if os.path.exists(dest) and os.path.getsize(dest) == f['size']:
+            continue
+        print('downloading', f['name'])
+        with requests.get(f['download_url'], stream=True, timeout=120) as r:
+            r.raise_for_status()
+            with open(dest, 'wb') as out:
+                for chunk in r.iter_content(1 << 22): out.write(chunk)
+elif DATA_SOURCE == 'upload':
+    from google.colab import files
+    print('Pick your dataset zip (e.g. "Dental dataset.zip")')
+    for name in files.upload(): os.replace(name, f'{DATA_DIR}/{name}')
+elif DATA_SOURCE == 'drive':
+    if os.path.exists(f'{DRIVE_DCD}/Dental dataset.zip'):
+        import shutil; shutil.copy(f'{DRIVE_DCD}/Dental dataset.zip', DATA_DIR)
+    else:
+        DATA_DIR = f'{DRIVE_DCD}/Dental dataset'
+_extract_all(DATA_DIR); _extract_all(DATA_DIR)   # twice: archives inside archives
+DATA_ROOT = DATA_DIR
+!find "{DATA_ROOT}" -maxdepth 3 -type d | head -40
 """)
 code(r"""
 !python -m pytest -q tests/test_pipeline.py -k "not overfit"   # ~1 min: checks the code on synthetic data
@@ -250,11 +283,22 @@ for p in sorted(glob.glob(f'{RUNS_DIR}/m1_seed{SEED}/explain/*.png'))[:6]:
 """)
 md(r"""
 ## Share back with me
-Send these files from Drive (they are small):
+Run the next cell to download everything as one zip, then send me these files (they are small):
 * `prepared_v1/split_summary.json` and the printed inventory output
 * `runs_v1/*/training_history.csv`, `runs_v1/*/config.json`
 * `runs_v1/*/eval_val/report_val.json`, `runs_v1/validation_comparison.csv`
 * a few images from `prepared_v1/overlays/` and `eval_val/overlays/`
+""")
+
+
+code(r"""
+# Colab deletes /content when the session ends: download your results now.
+import shutil
+if SAVE_TO_DRIVE:
+    print('Everything is already on Drive in', OUT_DIR)
+else:
+    shutil.make_archive('/content/dcd_results', 'zip', OUT_DIR)
+    from google.colab import files; files.download('/content/dcd_results.zip')
 """)
 
 
