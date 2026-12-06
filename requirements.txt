@@ -1,0 +1,9 @@
+# Core (Colab already ships torch/torchvision with CUDA; pip keeps them if compatible)
+torch>=2.1
+numpy>=1.24
+opencv-python-headless>=4.8
+pandas>=2.0
+matplotlib>=3.7
+pytest>=7.4
+# Optional: only needed if COCO annotations use compressed RLE instead of polygons
+# pycocotools>=2.0.7

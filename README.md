@@ -4,7 +4,45 @@
 Dental Caries Segmentation using Attention Residual U-Net on X-Ray Images
 
 ## Problem Statement
-Develop a deep learning model to segment dental caries (cavities) from bitewing radiographic images. The model must accurately outline lesion regions while maintaining spatial alignment between input radiographs and segmentation masks.
+Develop a deep learning model to segment dental caries (cavities) from paediatric panoramic radiographs (Children's Dental Caries Segmentation dataset, 2000×942 per `DCD/DATASET_AUDIT.md`). The model must accurately outline lesion regions while maintaining spatial alignment between input radiographs and segmentation masks.
+
+
+## Quick start (working pipeline)
+
+Everything below runs end to end; `pytest tests/` checks it on synthetic data (28 tests, no dataset needed).
+
+**In Google Colab:** open `notebooks/DCD_End_to_End_Colab.ipynb` and run it top to bottom. It mounts Drive, builds the manifest and split, shows alignment overlays, runs an overfit sanity check, trains M1 (and optionally M2-M4), picks the threshold on validation, and only then (on purpose) evaluates test and draws Grad-CAM maps.
+
+**Same steps from a terminal:**
+```bash
+pip install -r requirements.txt
+# 1. inventory + leakage-safe group split (reads the dataset, writes only to --out-dir)
+python scripts/prepare_data.py --data-root "/path/Dental dataset" --out-dir prepared --mask-source coco --seed 42
+# 2. sanity check: overfit one batch (val Dice should go above ~0.8)
+python src/train.py --manifest prepared/manifest.csv --overfit-batches 1 --epochs 150 --base-channels 16 --scheduler none --lr 1e-3 --save-dir runs/overfit
+# 3. train M1 (m2/m3/m4 for the ablation)
+python src/train.py --manifest prepared/manifest.csv --model m1 --epochs 100 --save-dir runs/m1_seed42
+# 4. choose the threshold on validation only
+python src/evaluate.py --checkpoint runs/m1_seed42/best_model.pth --manifest prepared/manifest.csv --split val --threshold-sweep --out-dir runs/m1_seed42/eval_val
+# 5. final test evaluation, once
+python src/evaluate.py --checkpoint runs/m1_seed42/best_model.pth --manifest prepared/manifest.csv --split test --threshold 0.45 --confirm-test --out-dir runs/m1_seed42/eval_test
+# 6. Grad-CAM and attention-gate maps
+python src/explain.py --checkpoint runs/m1_seed42/best_model.pth --manifest prepared/manifest.csv --split val --out-dir runs/m1_seed42/explain
+```
+
+| Piece | File |
+|---|---|
+| Inventory, COCO mask rasterising, SHA-256 + dHash grouping, seeded group split, K folds | `src/data/prepare.py`, `scripts/prepare_data.py` |
+| Dataset / loaders (manifest or legacy CSVs, optional uncertainty masks kept aligned through augmentation) | `src/data/dataset.py`, `src/data/transforms.py` |
+| Models M1-M4 | `src/models/unet.py` |
+| Losses | `src/losses/masked.py` |
+| Per-image metrics, pooled Dice, lesion-level detection | `src/metrics/metrics.py` |
+| Training (AMP, early stopping, resume, config + environment logged) | `src/train.py` |
+| Evaluation (native resolution, bootstrap CIs, val-only sweep, test guard) | `src/evaluate.py` |
+| Explainability | `src/explain.py` |
+| Colab notebook (generated, always valid JSON) | `notebooks/DCD_End_to_End_Colab.ipynb` from `scripts/build_colab_notebook.py` |
+
+The older notebooks in `P2_EXPERIMENTS/M1_BASELINE/` are kept for history; they are not valid JSON and are superseded by the notebook above. The historical figures in the sections below (EXP-001 Dice 0.92288, 120/29/29 split) come from earlier reports and have not been reproduced with this pipeline.
 
 ## Main Research Objective
 Develop a Dental Caries AI Model using attention residual U-Net architecture. The final objective is **only** the Dental Caries AI Model. The project follows a structured P2 research framework with multiple phases focused on data integrity, leakage prevention, and scientific qualification.
@@ -13,7 +51,7 @@ Develop a Dental Caries AI Model using attention residual U-Net architecture. Th
 - **Architecture**: Attention Residual U-Net (configurable: attention gates, residual blocks)
 - **Input**: 3-channel grayscale radiographs, resized to 512×1024 (bilinear for images, nearest-neighbor for binary masks)
 - **Output**: Binary segmentation mask (1 channel, {0.0, 1.0})
-- **Loss**: Approach A — masked binary cross-entropy (valid pixels only)
+- **Loss**: configurable, valid-pixel aware: Dice+BCE (default), BCE (Approach A), focal-Tversky (`src/losses/masked.py`)
 - **Metrics**: Dice coefficient, IoU, Precision, Recall, Specificity (computed over valid pixels only)
 - **Dataset**: Children's Dental Caries Segmentation dataset with train/val/test group-level splits
 

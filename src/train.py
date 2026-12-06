@@ -1,617 +1,366 @@
-"""Training pipeline for Dental Caries Segmentation using Attention Residual U-Net.
+"""Train a U-Net variant (M1-M4) for dental caries segmentation.
 
-Features:
-- Automatic GPU hardware detection (NVIDIA CUDA / Apple MPS / CPU) with VRAM logging.
-- Mixed precision training (torch.cuda.amp) for faster throughput on Colab T4/V100/A100.
-- Masked BCE-only training loss ( Approach A ).
-- Full metrics logging (Dice, IoU, Precision, Recall).
-- Checkpointing of best and latest models with complete training history.
-- Training loss and metric curve visualization.
-- Strictly trains on train.csv and validates on val.csv. Held-out test.csv is untouched.
+Examples
+--------
+# Recommended: manifest written by scripts/prepare_data.py
+python src/train.py --manifest /content/drive/MyDrive/DCD/prepared/manifest.csv \
+    --model m1 --epochs 100 --batch-size 4 --save-dir runs/m1_seed42
+
+# Pipeline sanity check: overfit 1 batch (Dice should approach 1)
+python src/train.py --manifest .../manifest.csv --overfit-batches 1 --epochs 150 \
+    --save-dir runs/overfit_check
+
+Model variants
+--------------
+m1 Attention Residual U-Net | m2 Residual U-Net | m3 Attention U-Net | m4 U-Net
+
+What is saved in --save-dir
+---------------------------
+config.json, environment.json, training_history.csv/json, learning_curves.png,
+best_model.pth (best validation metric), latest_model.pth.
+The test split is never loaded here.
 """
 
-import os
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import platform
+import random
 import sys
 import time
-import argparse
 from pathlib import Path
-from typing import Optional, Dict, List, Any, Tuple
-import random
+from typing import Any, Dict, List, Optional
+
 import numpy as np
 import pandas as pd
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 
 import torch
 import torch.nn as nn
-from torch.cuda.amp import autocast, GradScaler
 
-# Ensure src is importable
 _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from src.data.dataset import get_dataloaders
-from src.models.unet import get_model
-from src.losses.dice_bce import DiceBCELoss
-from src.metrics.metrics import (
-    dice_coefficient,
-    iou_score,
-    precision_recall_specificity,
-    MetricTracker,
+from src.data.dataset import get_dataloaders  # noqa: E402
+from src.losses.masked import MaskedSegLoss, masked_bce_with_logits  # noqa: E402
+from src.metrics.metrics import MetricTracker  # noqa: E402
+from src.models.unet import get_model  # noqa: E402
+
+MODEL_VARIANTS = {
+    "m1": dict(use_attention=True, use_residual=True, name="Attention Residual U-Net (M1)"),
+    "m2": dict(use_attention=False, use_residual=True, name="Residual U-Net (M2)"),
+    "m3": dict(use_attention=True, use_residual=False, name="Attention U-Net (M3)"),
+    "m4": dict(use_attention=False, use_residual=False, name="U-Net (M4)"),
+}
+
+DEFAULTS: Dict[str, Any] = dict(
+    manifest=None, data_dir="splits", workspace_root=str(_ROOT), uncertain_mask_dir=None,
+    require_uncertain=False, fold=None,
+    model="m1", base_channels=32,
+    img_h=512, img_w=1024, clahe=True,
+    epochs=100, batch_size=4, lr=3e-4, weight_decay=1e-4, scheduler="cosine",
+    loss="dice_bce", dice_weight=0.5, bce_weight=0.5, pos_weight=1.0,
+    monitor="dice", patience=20, threshold=0.5, amp=True, grad_clip=1.0,
+    seed=42, num_workers=2, save_dir="runs/m1", overwrite=False, resume=None,
+    quick_test=False, overfit_batches=0, max_train_batches=None, deterministic=True,
 )
 
+# Backwards compatibility: old code imported this name from src.train
+masked_bce_with_logits_loss = masked_bce_with_logits
 
-def set_seed(seed: int = 42):
-    """Set random seed across all libraries for deterministic execution."""
+
+def set_seed(seed: int = 42, deterministic: bool = True) -> None:
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
-        torch.backends.cudnn.deterministic = True
-        torch.backends.cudnn.benchmark = False
+    torch.backends.cudnn.deterministic = deterministic
+    torch.backends.cudnn.benchmark = not deterministic
 
 
 def detect_device() -> torch.device:
-    """Detect available hardware and print GPU specs."""
-    print("=" * 60)
-    print("HARDWARE & COMPUTE ACCELERATOR DETECTION")
-    print("=" * 60)
-
     if torch.cuda.is_available():
-        device = torch.device("cuda")
-        gpu_name = torch.cuda.get_device_name(0)
-        vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
-        print(f"  [+] CUDA GPU Detected: {gpu_name}")
-        print(f"  [+] VRAM Capacity:     {vram_gb:.2f} GB")
-        print(f"  [+] CUDA Version:      {torch.version.cuda}")
-        print(f"  [+] PyTorch Version:   {torch.__version__}")
-        print("  [+] Mixed Precision:   Enabled (FP16 autocast)")
-    elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
-        device = torch.device("mps")
-        print("  [+] Apple Silicon MPS Detected")
+        d = torch.device("cuda")
+        p = torch.cuda.get_device_properties(0)
+        print(f"[device] CUDA {p.name}, {p.total_memory / 1024 ** 3:.1f} GB, torch {torch.__version__}")
+    elif getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+        d = torch.device("mps")
+        print("[device] Apple MPS")
     else:
-        device = torch.device("cpu")
-        print("  [!] No GPU detected. Running on CPU (training will be slower).")
-    print("=" * 60)
-    return device
+        d = torch.device("cpu")
+        print("[device] CPU (training will be slow)")
+    return d
 
 
-# ---------------------------------------------------------------------------
-# Approach A: masked BCE-only loss
-# ---------------------------------------------------------------------------
+def environment_info() -> Dict[str, Any]:
+    info = {"python": sys.version.split()[0], "torch": torch.__version__, "platform": platform.platform(),
+            "cuda": torch.version.cuda, "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None}
+    try:
+        import subprocess
+        info["git_commit"] = subprocess.check_output(["git", "-C", str(_ROOT), "rev-parse", "HEAD"],
+                                                     stderr=subprocess.DEVNULL).decode().strip()
+    except Exception:
+        info["git_commit"] = None
+    return info
 
 
-def masked_bce_with_logits_loss(
-    logits: torch.Tensor,
-    target: torch.Tensor,
-    valid: torch.Tensor,
-) -> torch.Tensor:
-    """Approach A: masked binary cross-entropy with logits.
-
-    Uses BCEWithLogitsLoss(reduction='none'), applies the valid mask, and
-    normalises by the number of valid pixels.
-
-    per-image loss = sum(valid * pixelwise_bce) / sum(valid)
-
-    If sum(valid) == 0 for every image in the batch, the caller must skip the
-    optimizer update (no backward, no step).
-
-    Args:
-        logits: raw model output [B, 1, H, W] before sigmoid.
-        target: binary ground-truth [B, 1, H, W] (0/1).
-        valid: binary mask [B, 1, H, W] where 1 = pixel may supervise.
-
-    Returns:
-        scalar loss tensor.
-
-    Raises:
-        ValueError: If no valid pixels exist across the entire batch (sum(valid)==0),
-                    indicating the batch should be excluded entirely.
-    """
-    bce = torch.nn.functional.binary_cross_entropy_with_logits(
-        logits, target, reduction="none"
-    )  # [B, 1, H, W]
-
-    valid = valid.float()
-    n_valid = valid.sum()
-
-    if n_valid == 0:
-        # No valid pixels — this batch should be excluded entirely.
-        # Raise ValueError so the caller can catch it and skip the batch
-        # without a backward/optimizer step.
-        raise ValueError(
-            "No valid pixels in batch (sum(valid)==0). "
-            "This batch should be excluded from training. "
-            "Ensure uncertain masks are provided and valid_mask is computed as (uncertain_mask == 0)."
-        )
-
-    loss = (bce * valid).sum() / n_valid
-    return loss
+def build_model(cfg: Dict[str, Any]) -> nn.Module:
+    v = MODEL_VARIANTS[cfg["model"]]
+    model = get_model(in_channels=3, out_channels=1, base_channels=cfg["base_channels"],
+                      use_attention=v["use_attention"], use_residual=v["use_residual"])
+    return model
 
 
-# ---------------------------------------------------------------------------
-# Training loop
-# ---------------------------------------------------------------------------
+def _forward_loss(model, criterion, batch, device, use_amp):
+    images = batch["image"].to(device, non_blocking=True)
+    masks = batch["mask"].to(device, non_blocking=True)
+    valid = batch["valid_mask"].to(device, non_blocking=True)
+    with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=use_amp):
+        logits = model(images)
+    loss = criterion(logits.float(), masks, valid)
+    return logits.float(), masks, valid, loss
 
 
-def train_one_epoch(
-    model: nn.Module,
-    loader: torch.utils.data.DataLoader,
-    criterion,
-    optimizer: torch.optim.Optimizer,
-    scaler: Optional[torch.cuda.amp.GradScaler],
-    device: torch.device,
-    use_amp: bool = False,
-    max_batches: Optional[int] = None,
-) -> Dict[str, float]:
-    """Execute one training epoch with Approach A masked BCE.
-
-    Key behaviours
-    ------------
-    - Valid-mask gating: pixels where valid=0 are excluded from the BCE loss.
-    - Zero-valid-batch handling: if every image in the batch has sum(valid)==0,
-      the training step is skipped entirely (no backward, no optimizer update,
-      step-based scheduler does NOT advance).
-    - Metrics (Dice, IoU, PRS) are computed with the ``valid`` mask so that
-      uncertain pixels do not contribute.
-    - Optimizer-step tracking: an explicit boolean flag records whether
-      optimizer.parameters() were actually updated, independent of AMP state.
-
-    Returns
-    -------
-    Dict[str, float] averaged metrics over the epoch.
-    """
+def train_one_epoch(model, loader, criterion, optimizer, scaler, device, use_amp=False,
+                    max_batches: Optional[int] = None, grad_clip: float = 0.0, threshold: float = 0.5):
+    """One pass over the training loader. Returns (metrics, n_optimizer_steps)."""
     model.train()
-    tracker = MetricTracker()
-
-    # Explicit flag: tracks whether optimizer.step() really updated parameters.
-    # This is set per-batch and used by train_model() to decide whether
-    # to advance the step-based scheduler. It is NOT inferred from metric values.
-    optimizer_stepped_per_batch: List[bool] = []
-
+    tracker = MetricTracker(threshold)
+    steps = 0
     for i, batch in enumerate(loader):
         if max_batches is not None and i >= max_batches:
             break
-
-        images = batch["image"].to(device, non_blocking=True)
-        masks = batch["mask"].to(device, non_blocking=True)
-
-        # --- valid mask: (uncertain_mask == 0).
-        # The batch must provide 'valid_mask'. If it is absent, the sample
-        # lacks the required uncertain mask and must be excluded from lesion
-        # training (see issue #1 in the safety review).
-        if "valid_mask" not in batch:
-            raise ValueError(
-                "Batch missing 'valid_mask' field. "
-                "This sample lacks the required uncertain mask and must be "
-                "excluded from lesion training. "
-                "Do not use pseudo-mask datasets as lesion-training samples."
-            )
-        valid_mask = batch["valid_mask"].to(device, non_blocking=True)
-
-        # --- Zero-valid check before any optimizer operations ---
-        n_valid = valid_mask.sum().item()
-
-        if n_valid == 0:
-            # Skip this batch entirely: no backward, no optimizer step,
-            # no optimizer state change, scheduler does NOT advance.
-            optimizer_stepped_per_batch.append(False)
-
-            # Compute metrics with valid mask (all zeros -> metrics will be None/0)
-            with torch.no_grad():
-                dice = dice_coefficient(logits=None, targets=masks, valid=valid_mask)
-                iou = iou_score(logits=None, targets=masks, valid=valid_mask)
-                pr = precision_recall_specificity(logits=None, targets=masks, valid=valid_mask)
-
-            # Record neutral metrics; do NOT call optimizer.zero_grad() pattern
-            # since we skipped the forward pass entirely. Re-zero gradients.
-            optimizer.zero_grad()
-            tracker.update(
-                {"loss": 0.0, "dice": 0.0, "iou": 0.0, "precision": 0.0, "recall": 0.0},
-                n=images.size(0),
-            )
-            continue  # Skip to next batch - no optimizer.step(), no scheduler step
-
-        optimizer.zero_grad()
-
-        if use_amp and scaler is not None:
-            with autocast():
-                logits = model(images)
-                loss = criterion(logits, masks, valid_mask)
-            # --- AMP: scale backward, step optimizer, update scaler ---
-            # Use PyTorch's register_step_post_hook to detect whether optimizer.step()
-            # actually executed. The callback signature is (optimizer, args, kwargs).
-            # The hook fires after optimizer.step() executes; if AMP overflow skips
-            # the step, the hook does NOT fire.
-            stepped = False
-            def step_hook(optim, args, kwargs):
-                nonlocal stepped
-                stepped = True
-            hook_handle = optimizer.register_step_post_hook(step_hook)
-            try:
-                scaler.scale(loss).backward()
-                scaler.step(optimizer)
-                scaler.update()
-            finally:
-                hook_handle.remove()  # Always clean up the hook
-            optimizer_stepped_per_batch.append(stepped)
-        else:
-            logits = model(images)
-            loss = criterion(logits, masks, valid_mask)
-
-            # --- Standard (non-AMP) backward and optimizer step ---
-            loss.backward()
-            optimizer.step()
-            # In non-AMP mode, optimizer.step() always updates parameters
-            # (barring extreme numerical issues), so we record True.
-            optimizer_stepped_per_batch.append(True)
-
-        # Compute metrics with valid mask
-        with torch.no_grad():
-            dice = dice_coefficient(logits, masks, valid_mask)
-            iou = iou_score(logits, masks, valid_mask)
-            pr = precision_recall_specificity(logits, masks, valid_mask)
-
-        tracker.update(
-            {"loss": loss.item(), "dice": dice, "iou": iou, "precision": pr["precision"], "recall": pr["recall"]},
-            n=images.size(0),
-        )
-
-    return tracker.get_averages(), optimizer_stepped_per_batch
+        if batch["valid_mask"].sum() == 0:
+            continue  # nothing to learn from; no backward, no step
+        optimizer.zero_grad(set_to_none=True)
+        logits, masks, valid, loss = _forward_loss(model, criterion, batch, device, use_amp)
+        if not torch.isfinite(loss):
+            print(f"  [!] non-finite loss at batch {i}; skipped")
+            continue
+        scaler.scale(loss).backward()
+        if grad_clip and grad_clip > 0:
+            scaler.unscale_(optimizer)
+            nn.utils.clip_grad_norm_(model.parameters(), grad_clip)
+        scale_before = scaler.get_scale()
+        scaler.step(optimizer)
+        scaler.update()
+        # With AMP an overflow makes GradScaler skip the step and lower the scale.
+        if not scaler.is_enabled() or scaler.get_scale() >= scale_before:
+            steps += 1
+        tracker.update_batch(loss.item(), logits.detach(), masks, valid)
+    return tracker.get_averages(), steps
 
 
-# ---------------------------------------------------------------------------
-# Evaluation loop
-# ---------------------------------------------------------------------------
-
-
-def evaluate_one_epoch(
-    model: nn.Module,
-    loader: torch.utils.data.DataLoader,
-    criterion,
-    device: torch.device,
-    max_batches: Optional[int] = None,
-) -> Dict[str, float]:
-    """Execute evaluation on validation set with uncertainty-aware metrics.
-
-    Computes Dice, IoU, Precision, Recall, Specificity only over valid pixels
-    (valid_eval = (uncertain_mask == 0)). Zero-valid images are excluded from
-    metric aggregation and their count is reported.
-    """
+@torch.no_grad()
+def evaluate_one_epoch(model, loader, criterion, device, use_amp=False, max_batches=None, threshold=0.5):
     model.eval()
-    tracker = MetricTracker()
-
-    with torch.no_grad():
-        for i, batch in enumerate(loader):
-            if max_batches is not None and i >= max_batches:
-                break
-
-            images = batch["image"].to(device, non_blocking=True)
-            masks = batch["mask"].to(device, non_blocking=True)
-
-            # Uncertainty-aware valid mask: (uncertain_mask == 0).
-            # The batch must provide 'valid_eval'. If it is absent, the sample
-            # lacks the required uncertain mask and must be excluded from lesion
-            # evaluation (see issue #1 in the safety review).
-            valid_mask = batch.get("valid_eval", None)
-            if valid_mask is not None:
-                valid_mask = valid_mask.to(device, non_blocking=True)
-            else:
-                # No valid_eval available - exclude this sample from lesion metrics.
-                # Do not silently fall back to all-ones (full supervision).
-                valid_mask = torch.zeros_like(masks, dtype=torch.float32)
-
-            logits = model(images)
-            loss = criterion(logits, masks, valid_mask)
-
-            with torch.no_grad():
-                dice = dice_coefficient(logits, masks, valid_mask)
-                iou = iou_score(logits, masks, valid_mask)
-                pr = precision_recall_specificity(logits, masks, valid_mask)
-
-            # Track only images that have at least one valid pixel.
-            n_valid = valid_mask.sum().item()
-            if n_valid > 0:
-                tracker.update(
-                    {
-                        "loss": loss.item(),
-                        "dice": dice if dice is not None else 0.0,
-                        "iou": iou if iou is not None else 0.0,
-                        "precision": pr["precision"] if pr is not None else 0.0,
-                        "recall": pr["recall"] if pr is not None else 0.0,
-                    },
-                    n=n_valid,
-                )
-            # If n_valid == 0 the image is excluded from the aggregation
-            # (the MetricTracker simply does not count it).
-
+    tracker = MetricTracker(threshold)
+    for i, batch in enumerate(loader):
+        if max_batches is not None and i >= max_batches:
+            break
+        logits, masks, valid, loss = _forward_loss(model, criterion, batch, device, use_amp)
+        tracker.update_batch(loss.item() if valid.sum() > 0 else None, logits, masks, valid)
     return tracker.get_averages()
 
 
-# ---------------------------------------------------------------------------
-# Scheduler safeguard
-# ---------------------------------------------------------------------------
+def plot_training_history(history: List[Dict[str, Any]], save_path: Path, monitor: str = "dice") -> None:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
 
-
-def step_scheduler_safe(scheduler, optimizer_has_stepped: bool) -> None:
-    """Step the scheduler only if the optimizer actually updated parameters.
-
-    Step-based schedulers (e.g., CosineAnnealingLR) must not advance when the
-    optimizer has not stepped (zero-valid-batch scenario).  Epoch-based schedulers
-    follow their own documented epoch-level policy separately.
-
-    Args:
-        scheduler: torch.optim.lr_scheduler instance.
-        optimizer_has_stepped: True if optimizer.step() was called this iteration.
-    """
-    if optimizer_has_stepped:
-        scheduler.step()
-
-
-# ---------------------------------------------------------------------------
-# Main training coordinator
-# ---------------------------------------------------------------------------
-
-
-def train_model(args):
-    """Main training coordinator."""
-    set_seed(args.seed)
-    device = detect_device()
-    use_amp = (device.type == "cuda")
-
-    save_dir = Path(args.save_dir)
-    save_dir.mkdir(parents=True, exist_ok=True)
-
-    print("Loading dataset splits...")
-    train_loader, val_loader, test_loader = get_dataloaders(
-        workspace_root=str(_ROOT),
-        splits_dir=args.data_dir,
-        target_size=(args.img_h, args.img_w),
-        batch_size=args.batch_size,
-        num_workers=args.num_workers,
-    )
-
-    print(f"  [+] Train images: {len(train_loader.dataset)} ({len(train_loader)} batches/epoch)")
-    print(f"  [+] Val images:   {len(val_loader.dataset)} ({len(val_loader)} batches/epoch)")
-    print(f"  [+] Test images:  {len(test_loader.dataset)} (held-out, untouched during training)")
-
-    use_attention = not getattr(args, "no_attention", False)
-    use_residual = not getattr(args, "no_residual", False)
-
-    arch_name = "Attention Residual U-Net"
-    if not use_attention and not use_residual:
-        arch_name = "Standard U-Net (Baseline)"
-    elif use_attention and not use_residual:
-        arch_name = "Attention U-Net (Ablation: w/o Residual)"
-    elif not use_attention and use_residual:
-        arch_name = "Residual U-Net (Ablation: w/o Attention)"
-
-    print(f"\nInitializing {arch_name} (base_channels={args.base_channels})...")
-    print(f"  [+] Attention Gates: {use_attention}")
-    print(f"  [+] Residual Blocks: {use_residual}")
-
-    model = get_model(
-        in_channels=3,
-        out_channels=1,
-        base_channels=args.base_channels,
-        use_attention=use_attention,
-        use_residual=use_residual,
-    ).to(device)
-
-    param_count = sum(p.numel() for p in model.parameters() if p.requires_grad)
-    print(f"  [+] Trainable Parameters: {param_count:,}")
-
-    # --- Approach A: masked BCE-only criterion ---
-    # The criterion is a callable that matches the signature
-    #   criterion(logits, target, valid_mask) -> scalar loss
-    criterion = masked_bce_with_logits_loss
-
-    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs, eta_min=1e-6)
-
-    best_val_dice = 0.0
-    epochs_no_improve = 0
-    history = []
-
-    print("\n" + "=" * 80)
-    print(f"{'Epoch':<8}{'LR':<10}{'Train Loss':<12}{'Train Dice':<12}{'Val Loss':<12}{'Val Dice':<12}{'Val IoU':<10}{'Time':<8}")
-    print("=" * 80)
-
-    start_total_time = time.time()
-
-    for epoch in range(1, args.epochs + 1):
-        t0 = time.time()
-
-        max_b = 2 if args.quick_test else None
-
-        try:
-            # train_one_epoch now returns (metrics_dict, optimizer_stepped_per_batch_list)
-            train_result = train_one_epoch(
-                model=model,
-                loader=train_loader,
-                criterion=criterion,
-                optimizer=optimizer,
-                scaler=scaler,
-                device=device,
-                use_amp=use_amp,
-                max_batches=max_b,
-            )
-            # Handle two return values (in case the function signature evolves)
-            if isinstance(train_result, tuple) and len(train_result) == 2:
-                train_metrics, optimizer_stepped_per_batch = train_result
-            else:
-                # Compatibility: old single-return format
-                train_metrics = train_result
-                optimizer_stepped_per_batch = [True]  # assume stepped
-            # If train_one_epoch raised ValueError, it would have propagated up
-        except ValueError as e:
-            # Batch was excluded (no valid pixels / missing uncertain mask).
-            # Record a neutral metric snapshot so the epoch summary is still
-            # informative, but do not change model parameters.
-            print(f"  [!] Batch excluded: {e}")
-            train_metrics = {
-                "loss": 0.0,
-                "dice": 0.0,
-                "iou": 0.0,
-                "precision": 0.0,
-                "recall": 0.0,
-            }
-            optimizer_stepped_per_batch = []
-
-        # Evaluate on val split (uncertainty-aware)
-        val_metrics = evaluate_one_epoch(model, val_loader, criterion, device, max_batches=max_b)
-
-        # Step the scheduler only if the optimizer actually updated parameters.
-        # Use the explicitly tracked per-batch optimizer-step flags, not metric values.
-        # If at least one batch had an optimizer step, the scheduler advances.
-        # If all batches were skipped (zero-valid), the scheduler does NOT advance.
-        if len(optimizer_stepped_per_batch) > 0:
-            optimizer_has_stepped = any(optimizer_stepped_per_batch)
-        else:
-            # No batches were processed (e.g., all excluded); scheduler does not advance
-            optimizer_has_stepped = False
-        step_scheduler_safe(scheduler, optimizer_has_stepped)
-
-        curr_lr = optimizer.param_groups[0]["lr"]
-        epoch_time = time.time() - t0
-
-        print(
-            f"{epoch:<8}{curr_lr:<10.2e}{train_metrics['loss']:<12.4f}{train_metrics['dice']:<12.4f}"
-            f"{val_metrics['loss']:<12.4f}{val_metrics['dice']:<12.4f}{val_metrics['iou']:<10.4f}{epoch_time:<8.1f}s"
-        )
-
-        record = {
-            "epoch": epoch,
-            "lr": curr_lr,
-            "train_loss": train_metrics["loss"],
-            "train_dice": train_metrics["dice"],
-            "train_iou": train_metrics["iou"],
-            "val_loss": val_metrics["loss"],
-            "val_dice": val_metrics["dice"],
-            "val_iou": val_metrics["iou"],
-            "val_precision": val_metrics["precision"],
-            "val_recall": val_metrics["recall"],
-            "epoch_time_sec": epoch_time,
-        }
-        history.append(record)
-
-        # Save Best Checkpoint based on Validation Dice
-        if val_metrics["dice"] > best_val_dice:
-            best_val_dice = val_metrics["dice"]
-            epochs_no_improve = 0
-            best_path = save_dir / "best_model.pth"
-            torch.save(
-                {
-                    "epoch": epoch,
-                    "model_state_dict": model.state_dict(),
-                    "optimizer_state_dict": optimizer.state_dict(),
-                    "best_val_dice": best_val_dice,
-                    "val_metrics": val_metrics,
-                    "args": vars(args),
-                },
-                best_path,
-            )
-            print(f"  [*] New best validation Dice: {best_val_dice:.4f} -> Saved to {best_path.name}")
-        else:
-            epochs_no_improve += 1
-
-        # Always save latest checkpoint
-        latest_path = save_dir / "latest_model.pth"
-        torch.save(
-            {
-                "epoch": epoch,
-                "model_state_dict": model.state_dict(),
-                "optimizer_state_dict": optimizer.state_dict(),
-                "val_dice": val_metrics["dice"],
-                "args": vars(args),
-            },
-            latest_path,
-        )
-
-        # Early Stopping
-        if epochs_no_improve >= args.patience and not args.quick_test:
-            print(f"\n[!] Early stopping triggered: Validation Dice did not improve for {args.patience} epochs.")
-            break
-
-    total_time = time.time() - start_total_time
-    print("=" * 80)
-    print(f"Training completed in {total_time / 60:.2f} minutes.")
-    print(f"Best Validation Dice: {best_val_dice:.4f}")
-
-    # Save training history CSV
-    hist_df = pd.DataFrame(history)
-    hist_csv = save_dir / "training_history.csv"
-    hist_df.to_csv(hist_csv, index=False)
-    print(f"Training history saved to: {hist_csv}")
-
-    # Plot learning curves
-    plot_path = save_dir / "learning_curves.png"
-    plot_training_history(history, plot_path)
-    print(f"Learning curves plot saved to: {plot_path}")
-
-    return history
-
-
-def plot_training_history(history: List[Dict[str, Any]], save_path: Path):
-    """Plot Loss, Dice, and IoU progression over epochs."""
     df = pd.DataFrame(history)
-
-    fig, axes = plt.subplots(1, 3, figsize=(18, 5), dpi=150)
-
-    # 1. Loss
-    axes[0].plot(df["epoch"], df["train_loss"], label="Train Loss", color="royalblue", lw=2)
-    axes[0].plot(df["epoch"], df["val_loss"], label="Val Loss", color="darkorange", lw=2, linestyle="--")
-    axes[0].set_title("Loss (Masked BCE)", fontsize=13, fontweight="bold")
-    axes[0].set_xlabel("Epoch")
-    axes[0].set_ylabel("Loss")
-    axes[0].legend()
-    axes[0].grid(True, alpha=0.3)
-
-    # 2. Dice Coefficient
-    axes[1].plot(df["epoch"], df["train_dice"], label="Train Dice", color="royalblue", lw=2)
-    axes[1].plot(df["epoch"], df["val_dice"], label="Val Dice", color="green", lw=2, linestyle="--")
-    axes[1].axhline(y=0.83, color="crimson", linestyle=":", label="Target Benchmark (83%)")
-    axes[1].set_title("Dice Coefficient (F1)", fontsize=13, fontweight="bold")
-    axes[1].set_xlabel("Epoch")
-    axes[1].set_ylabel("Dice Score")
-    axes[1].legend()
-    axes[1].grid(True, alpha=0.3)
-
-    # 3. IoU Score
-    axes[2].plot(df["epoch"], df["train_iou"], label="Train IoU", color="royalblue", lw=2)
-    axes[2].plot(df["epoch"], df["val_iou"], label="Val IoU", color="purple", lw=2, linestyle="--")
-    axes[2].set_title("Intersection over Union (Jaccard)", fontsize=13, fontweight="bold")
-    axes[2].set_xlabel("Epoch")
-    axes[2].set_ylabel("IoU")
-    axes[2].legend()
-    axes[2].grid(True, alpha=0.3)
-
+    fig, axes = plt.subplots(1, 3, figsize=(16, 4.5), dpi=130)
+    for ax, key, title in zip(axes, ["loss", "dice", "iou"], ["Loss", "Dice (per-image mean)", "IoU"]):
+        ax.plot(df["epoch"], df[f"train_{key}"], label="train", lw=2)
+        ax.plot(df["epoch"], df[f"val_{key}"], label="val", lw=2, ls="--")
+        ax.set_title(title)
+        ax.set_xlabel("epoch")
+        ax.grid(alpha=0.3)
+        ax.legend()
+    fig.suptitle("Metrics vs dataset annotations (not clinically verified ground truth)", fontsize=9)
     plt.tight_layout()
     plt.savefig(save_path, bbox_inches="tight", facecolor="white")
     plt.close(fig)
 
 
-def parse_args():
-    parser = argparse.ArgumentParser(description="Train Attention U-Net on Dental Caries Dataset")
-    parser.add_argument("--data-dir", type=str, default="splits", help="Directory containing train.csv, val.csv, test.csv (default: splits)")
-    parser.add_argument("--epochs", type=int, default=50, help="Number of training epochs")
-    parser.add_argument("--batch-size", type=int, default=4, help="Batch size (default 4)")
-    parser.add_argument("--lr", type=float, default=5e-4, help="Initial learning rate")
-    parser.add_argument("--weight-decay", type=float, default=1e-4, help="AdamW weight decay")
-    parser.add_argument("--base-channels", type=int, default=16, help="U-Net base feature channels (default: 16)")
-    parser.add_argument("--img-h", type=int, default=512, help="Image height")
-    parser.add_argument("--img-w", type=int, default=1024, help="Image width")
-    parser.add_argument("--patience", type=int, default=15, help="Early stopping patience")
-    parser.add_argument("--save-dir", type=str, default="checkpoints", help="Directory to save checkpoints")
-    parser.add_argument("--seed", type=int, default=42, help="Random seed")
-    parser.add_argument("--num-workers", type=int, default=2 if sys.platform != "win32" else 0, help="DataLoader workers")
-    parser.add_argument("--no-attention", action="store_true", help="Disable attention gates on skip connections (for ablation)")
-    parser.add_argument("--no-residual", action="store_true", help="Disable residual shortcuts in conv blocks (for ablation)")
-    parser.add_argument("--quick-test", action="store_true", help="Run 1 quick epoch with 2 batches for testing")
-    return parser.parse_args()
+def train_model(cfg: Dict[str, Any]) -> List[Dict[str, Any]]:
+    cfg = {**DEFAULTS, **cfg}
+    save_dir = Path(cfg["save_dir"])
+    if (save_dir / "best_model.pth").exists() and not cfg["overwrite"] and not cfg["resume"]:
+        raise FileExistsError(f"{save_dir} already holds a checkpoint. Use a new --save-dir, "
+                              f"--resume, or --overwrite.")
+    save_dir.mkdir(parents=True, exist_ok=True)
+
+    set_seed(cfg["seed"], cfg["deterministic"])
+    device = detect_device()
+    use_amp = bool(cfg["amp"]) and device.type == "cuda"
+
+    if cfg["quick_test"]:
+        cfg.update(epochs=1, max_train_batches=2)
+    print("Loading data...")
+    train_loader, val_loader, _ = get_dataloaders(
+        workspace_root=cfg["workspace_root"], splits_dir=cfg["data_dir"], manifest_csv=cfg["manifest"],
+        target_size=(cfg["img_h"], cfg["img_w"]), batch_size=cfg["batch_size"],
+        num_workers=cfg["num_workers"], apply_clahe=cfg["clahe"],
+        uncertain_mask_dir=cfg["uncertain_mask_dir"], require_uncertain=cfg["require_uncertain"],
+        seed=cfg["seed"], fold=cfg["fold"], pin_memory=device.type == "cuda",
+    )
+    if cfg["overfit_batches"]:
+        # Sanity check: train AND validate on the same few training batches, no augmentation.
+        from torch.utils.data import DataLoader, Subset
+        from src.data.transforms import DentalPreprocessTransform
+        ds = train_loader.dataset
+        ds.transform = DentalPreprocessTransform(target_size=(cfg["img_h"], cfg["img_w"]), apply_clahe_flag=cfg["clahe"])
+        n = min(len(ds), cfg["overfit_batches"] * cfg["batch_size"])
+        sub = Subset(ds, list(range(n)))
+        train_loader = DataLoader(sub, batch_size=cfg["batch_size"], shuffle=False)
+        val_loader = DataLoader(sub, batch_size=cfg["batch_size"], shuffle=False)
+        cfg["patience"] = 10 ** 9
+        print(f"[overfit] {n} training images used for both train and val")
+
+    model = build_model(cfg).to(device)
+    n_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    print(f"Model: {MODEL_VARIANTS[cfg['model']]['name']}, base_channels={cfg['base_channels']}, "
+          f"params={n_params:,}")
+
+    criterion = MaskedSegLoss(cfg["loss"], cfg["dice_weight"], cfg["bce_weight"], cfg["pos_weight"])
+    optimizer = torch.optim.AdamW(model.parameters(), lr=cfg["lr"], weight_decay=cfg["weight_decay"])
+    if cfg["scheduler"] == "plateau":
+        scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, mode="max", factor=0.5, patience=5,
+                                                               min_lr=1e-6)
+    elif cfg["scheduler"] == "cosine":
+        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=cfg["epochs"], eta_min=1e-6)
+    else:
+        scheduler = None
+    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
+
+    start_epoch, best, history, no_improve = 1, -math.inf, [], 0
+    if cfg["resume"]:
+        ck = torch.load(cfg["resume"], map_location=device, weights_only=False)
+        model.load_state_dict(ck["model_state_dict"])
+        optimizer.load_state_dict(ck["optimizer_state_dict"])
+        if scheduler is not None and ck.get("scheduler_state_dict"):
+            scheduler.load_state_dict(ck["scheduler_state_dict"])
+        start_epoch = ck["epoch"] + 1
+        best = ck.get("best_metric", -math.inf)
+        history = ck.get("history", [])
+        print(f"Resumed from {cfg['resume']} at epoch {start_epoch}")
+
+    model_meta = {"model": cfg["model"], "base_channels": cfg["base_channels"],
+                  **{k: MODEL_VARIANTS[cfg["model"]][k] for k in ("use_attention", "use_residual")}}
+    cfg_saved = {**cfg, "n_params": n_params, "model_meta": model_meta,
+                 "metric_note": "Dice/IoU are measured against dataset annotations, "
+                                "NOT clinically verified caries-lesion ground truth."}
+    (save_dir / "config.json").write_text(json.dumps(cfg_saved, indent=2, default=str))
+    (save_dir / "environment.json").write_text(json.dumps(environment_info(), indent=2))
+
+    print(f"{'ep':>4} {'lr':>9} {'tr_loss':>8} {'tr_dice':>8} {'va_loss':>8} {'va_dice':>8} {'va_iou':>7} "
+          f"{'va_rec':>7} {'sec':>6}")
+    t_start = time.time()
+    for epoch in range(start_epoch, cfg["epochs"] + 1):
+        t0 = time.time()
+        tr, steps = train_one_epoch(model, train_loader, criterion, optimizer, scaler, device, use_amp,
+                                    cfg["max_train_batches"], cfg["grad_clip"], cfg["threshold"])
+        va = evaluate_one_epoch(model, val_loader, criterion, device, use_amp,
+                                cfg["max_train_batches"] if cfg["quick_test"] else None, cfg["threshold"])
+        score = va.get(cfg["monitor"], float("nan"))
+        if scheduler is not None and steps > 0:
+            if isinstance(scheduler, torch.optim.lr_scheduler.ReduceLROnPlateau):
+                scheduler.step(score if not math.isnan(score) else -1.0)
+            else:
+                scheduler.step()
+        lr = optimizer.param_groups[0]["lr"]
+        rec = {"epoch": epoch, "lr": lr, "optimizer_steps": steps, "epoch_time_sec": time.time() - t0}
+        rec.update({f"train_{k}": tr[k] for k in ("loss", "dice", "iou", "precision", "recall")})
+        rec.update({f"val_{k}": va[k] for k in ("loss", "dice", "iou", "precision", "recall", "specificity",
+                                                "pooled_dice", "dice_lesion_images")})
+        history.append(rec)
+        print(f"{epoch:>4} {lr:>9.2e} {tr['loss']:>8.4f} {tr['dice']:>8.4f} {va['loss']:>8.4f} "
+              f"{va['dice']:>8.4f} {va['iou']:>7.4f} {va['recall']:>7.4f} {rec['epoch_time_sec']:>6.1f}")
+
+        state = {"epoch": epoch, "model_state_dict": model.state_dict(),
+                 "optimizer_state_dict": optimizer.state_dict(),
+                 "scheduler_state_dict": scheduler.state_dict() if scheduler is not None else None,
+                 "val_metrics": va, "monitor": cfg["monitor"], "config": cfg_saved, "model_meta": model_meta,
+                 "args": {**cfg, "no_attention": not model_meta["use_attention"],
+                          "no_residual": not model_meta["use_residual"]},
+                 "history": history}
+        if not math.isnan(score) and score > best:
+            best, no_improve = score, 0
+            torch.save({**state, "best_metric": best, "best_val_dice": va["dice"]}, save_dir / "best_model.pth")
+            print(f"       new best val {cfg['monitor']} = {best:.4f}")
+        else:
+            no_improve += 1
+        torch.save({**state, "best_metric": best}, save_dir / "latest_model.pth")
+        pd.DataFrame(history).to_csv(save_dir / "training_history.csv", index=False)
+        if no_improve >= cfg["patience"]:
+            print(f"Early stopping: no {cfg['monitor']} improvement for {cfg['patience']} epochs.")
+            break
+
+    total = time.time() - t_start
+    summary = {"best_val_metric": best, "monitor": cfg["monitor"], "epochs_run": len(history),
+               "total_time_min": total / 60}
+    (save_dir / "training_history.json").write_text(json.dumps({"summary": summary, "history": history},
+                                                               indent=2, default=str))
+    try:
+        plot_training_history(history, save_dir / "learning_curves.png", cfg["monitor"])
+    except Exception as e:  # plotting must never lose a finished run
+        print(f"[!] could not plot curves: {e}")
+    print(f"Done in {total / 60:.1f} min. Best val {cfg['monitor']}: {best:.4f}. Outputs in {save_dir}")
+    return history
+
+
+def parse_args(argv=None) -> Dict[str, Any]:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--config", help="JSON file with any of the options below (CLI flags win)")
+    p.add_argument("--manifest", help="manifest.csv from scripts/prepare_data.py")
+    p.add_argument("--data-dir", help="legacy: folder with train.csv/val.csv/test.csv")
+    p.add_argument("--workspace-root", help="base folder for relative paths in CSVs")
+    p.add_argument("--uncertain-mask-dir")
+    p.add_argument("--require-uncertain", action="store_true", default=None)
+    p.add_argument("--fold", type=int, help="cross-validation fold to use as validation")
+    p.add_argument("--model", choices=list(MODEL_VARIANTS))
+    p.add_argument("--no-attention", action="store_true", help="legacy alias (with --no-residual) for picking m2/m3/m4")
+    p.add_argument("--no-residual", action="store_true")
+    p.add_argument("--base-channels", type=int)
+    p.add_argument("--img-h", type=int)
+    p.add_argument("--img-w", type=int)
+    p.add_argument("--no-clahe", dest="clahe", action="store_false", default=None)
+    p.add_argument("--epochs", type=int)
+    p.add_argument("--batch-size", type=int)
+    p.add_argument("--lr", type=float)
+    p.add_argument("--weight-decay", type=float)
+    p.add_argument("--scheduler", choices=["cosine", "plateau", "none"])
+    p.add_argument("--loss", choices=["bce", "dice_bce", "focal_tversky", "focal_tversky_bce"])
+    p.add_argument("--dice-weight", type=float)
+    p.add_argument("--bce-weight", type=float)
+    p.add_argument("--pos-weight", type=float)
+    p.add_argument("--monitor", choices=["dice", "pooled_dice", "dice_lesion_images", "iou"])
+    p.add_argument("--patience", type=int)
+    p.add_argument("--threshold", type=float)
+    p.add_argument("--no-amp", dest="amp", action="store_false", default=None)
+    p.add_argument("--grad-clip", type=float)
+    p.add_argument("--seed", type=int)
+    p.add_argument("--num-workers", type=int)
+    p.add_argument("--save-dir")
+    p.add_argument("--overwrite", action="store_true", default=None)
+    p.add_argument("--resume")
+    p.add_argument("--quick-test", action="store_true", default=None)
+    p.add_argument("--overfit-batches", type=int)
+    p.add_argument("--max-train-batches", type=int)
+    a = vars(p.parse_args(argv))
+    cfg: Dict[str, Any] = {}
+    cfg_path = a.pop("config")
+    if cfg_path:
+        cfg.update(json.loads(Path(cfg_path).read_text()))
+    no_att, no_res = a.pop("no_attention"), a.pop("no_residual")
+    if a.get("model") is None and (no_att or no_res):
+        a["model"] = {(False, False): "m1", (True, False): "m2", (False, True): "m3", (True, True): "m4"}[(no_att, no_res)]
+    cfg.update({k: v for k, v in a.items() if v is not None})
+    return cfg
 
 
 if __name__ == "__main__":

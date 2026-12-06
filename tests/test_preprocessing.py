@@ -96,6 +96,12 @@ def test_transforms_determinism_and_alignment():
     print("  -> Transforms tests passed.")
 
 
+import pytest
+
+
+@pytest.mark.skipif(not (root / "splits" / "train.csv").exists(),
+                    reason="needs the historical splits/ CSVs and dataset, which are not in the repository; "
+                           "tests/test_pipeline.py covers loading on synthetic data")
 def test_dataset_and_dataloaders():
     """Verify dataset loading and dataloader mini-batches."""
     print("Testing DentalCariesDataset and get_dataloaders...")

@@ -130,8 +130,12 @@ class DentalPreprocessTransform:
         self,
         image: np.ndarray,
         mask: np.ndarray,
+        valid: Optional[np.ndarray] = None,
     ) -> Dict[str, Any]:
         """Apply deterministic preprocessing.
+
+        ``valid`` (optional, HxW, 1 = pixel may supervise) is resized with
+        nearest-neighbour exactly like the mask so it stays aligned.
 
         Args:
             image: uint8 numpy array (H, W, 3) or (H, W).
@@ -172,12 +176,16 @@ class DentalPreprocessTransform:
         img_tensor = torch.from_numpy(img_norm.transpose(2, 0, 1)).float()
         mask_tensor = torch.from_numpy(mask_resized[np.newaxis, :, :]).float()
 
-        return {
+        out = {
             "image": img_tensor,
             "mask": mask_tensor,
             "processed_image_uint8": img_processed,
             "mask_uint8": mask_resized,
         }
+        if valid is not None:
+            _, valid_resized = resize_pair(image_rgb, valid, self.target_size)
+            out["valid"] = torch.from_numpy(valid_resized[np.newaxis, :, :]).float()
+        return out
 
 
 class DentalTrainAugmentTransform:
@@ -188,12 +196,12 @@ class DentalTrainAugmentTransform:
     2. CLAHE contrast enhancement applied exclusively to image.
     3. Synchronized geometric transformations applied to BOTH image and mask:
        - Random Horizontal Flip (p=0.5).
-       - Random Affine: slight rotation (-8° to +8°), translation (-3% to +3%), scale (0.97 to 1.03).
+       - Random Affine: slight rotation (-7° to +7°), translation (-3% to +3%), scale (0.97 to 1.03).
          (Uses cv2.INTER_LINEAR for image, cv2.INTER_NEAREST for mask).
     4. Photometric transformations applied EXCLUSIVELY to image:
-       - Random brightness jitter (0.85 to 1.15).
-       - Random contrast jitter (0.85 to 1.15).
-       - Optional subtle Gaussian blur (p=0.25).
+       - Random brightness offset (-15 to +15 grey levels).
+       - Random contrast factor (0.88 to 1.12).
+       - Optional subtle Gaussian blur (p=0.3).
     5. Normalization and PyTorch tensor conversion.
     """
 
@@ -212,6 +220,7 @@ class DentalTrainAugmentTransform:
         mean: Tuple[float, float, float] = (0.485, 0.456, 0.406),
         std: Tuple[float, float, float] = (0.229, 0.224, 0.225),
         random_state: Optional[np.random.RandomState] = None,
+        seed: Optional[int] = None,
     ):
         self.target_size = target_size
         self.apply_clahe_flag = apply_clahe_flag
@@ -225,14 +234,31 @@ class DentalTrainAugmentTransform:
         self.photometric_prob = photometric_prob
         self.mean = mean
         self.std = std
-        self.rng = random_state or np.random.RandomState()
+        # The RNG is derived from the global NumPy seed (or an explicit seed) so
+        # that set_seed() makes augmentation reproducible. DataLoader workers
+        # re-seed it through `seed_worker` in src/data/dataset.py.
+        if random_state is not None:
+            self.rng = random_state
+        else:
+            if seed is None:
+                seed = int(np.random.randint(0, 2**31 - 1))
+            self.rng = np.random.RandomState(seed)
+
+    def reseed(self, seed: int) -> None:
+        """Re-seed the augmentation RNG (used per DataLoader worker)."""
+        self.rng = np.random.RandomState(seed % (2**31 - 1))
 
     def __call__(
         self,
         image: np.ndarray,
         mask: np.ndarray,
+        valid: Optional[np.ndarray] = None,
     ) -> Dict[str, Any]:
-        """Apply synchronized training preprocessing & augmentation."""
+        """Apply synchronized training preprocessing & augmentation.
+
+        ``valid`` (optional) receives exactly the same geometric transforms as
+        the mask. Pixels moved in from outside the image become invalid (0).
+        """
         if image.ndim == 2:
             image_rgb = cv2.cvtColor(image, cv2.COLOR_GRAY2RGB)
         elif image.shape[2] == 1:
@@ -254,6 +280,9 @@ class DentalTrainAugmentTransform:
             img_curr = img_resized.copy()
 
         mask_curr = mask_resized.copy()
+        valid_curr = None
+        if valid is not None:
+            _, valid_curr = resize_pair(image_rgb, valid, self.target_size)
         h, w = self.target_size
 
         # 3. Synchronized Geometric Augmentations
@@ -261,6 +290,8 @@ class DentalTrainAugmentTransform:
         if self.rng.rand() < self.hflip_prob:
             img_curr = cv2.flip(img_curr, 1)
             mask_curr = cv2.flip(mask_curr, 1)
+            if valid_curr is not None:
+                valid_curr = cv2.flip(valid_curr, 1)
 
         # B. Random Affine (Rotation, Translation, Scale)
         if self.rng.rand() < self.affine_prob:
@@ -285,6 +316,12 @@ class DentalTrainAugmentTransform:
                 flags=cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0
             )
             mask_curr = (mask_curr > 0).astype(np.uint8)
+            if valid_curr is not None:
+                valid_curr = cv2.warpAffine(
+                    valid_curr, rot_mat, (w, h),
+                    flags=cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0
+                )
+                valid_curr = (valid_curr > 0).astype(np.uint8)
 
         # 4. Photometric Augmentations (ONLY on image, NEVER on mask)
         if self.rng.rand() < self.photometric_prob:
@@ -301,9 +338,12 @@ class DentalTrainAugmentTransform:
         img_tensor = torch.from_numpy(img_norm.transpose(2, 0, 1)).float()
         mask_tensor = torch.from_numpy(mask_curr[np.newaxis, :, :]).float()
 
-        return {
+        out = {
             "image": img_tensor,
             "mask": mask_tensor,
             "processed_image_uint8": img_curr,
             "mask_uint8": mask_curr,
         }
+        if valid_curr is not None:
+            out["valid"] = torch.from_numpy(valid_curr[np.newaxis, :, :]).float()
+        return out
